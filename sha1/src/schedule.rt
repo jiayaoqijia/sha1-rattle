@@ -1,0 +1,126 @@
+// Copyright 2026 The sha1-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The message schedule of section 6.1.2, four words at a time.
+
+use core::slice::{chunk_at_mut, copy_chunk_at};
+use std::simd::{ToBytes, u8x16, u32x4};
+
+ghost { from std.List use map };
+
+/// The constants of section 4.2.1.
+const K: [u32; 4] = [0x5a827999, 0x6ed9eba1, 0x8f1bbcdc, 0xca62c1d6];
+
+/// Four words of the block. In the block, the highest byte of each is first.
+#[inline(always)]
+fn load(block: &[u8], i: usize) -> u32x4
+    requires { (length block.now ≡ 64) × (i < 4) }
+    ensures { result ≡ specs.four block.now i }
+{
+    let bytes = u8x16::from_array(copy_chunk_at::<u8, 16>(block, 16 * i));
+    let lowest_first = bytes.swizzle([3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12]);
+    u32x4::from_le_bytes(lowest_first)
+}
+
+#[inline(always)]
+fn turn1(x: u32x4) -> u32x4
+    ensures { result ≡ map (specs.rotl 1) x }
+{
+    (x << u32x4::splat(1)) | (x >> u32x4::splat(31))
+}
+
+#[inline(always)]
+fn turn2(x: u32x4) -> u32x4
+    ensures { result ≡ map (specs.rotl 2) x }
+{
+    (x << u32x4::splat(2)) | (x >> u32x4::splat(30))
+}
+
+/// The four words after `w0` to `w3`. The last one needs the first one, so that comes in at the end.
+#[inline(always)]
+fn early(w0: u32x4, w1: u32x4, w2: u32x4, w3: u32x4) -> u32x4
+    ensures {
+        (m : List ℕ) (i : ℕ)
+        → specs.Bytes m
+        → w0 ≡ specs.four m i
+        → w1 ≡ specs.four m (i + 1)
+        → w2 ≡ specs.four m (i + 2)
+        → w3 ≡ specs.four m (i + 3)
+        → result ≡ specs.four m (i + 4)
+    }
+{
+    let none = u32x4::splat(0);
+    let two_on = w0.shuffle(w1, [2, 3, 4, 5]);
+    let last = w3.shuffle(none, [1, 2, 3, 4]);
+    let x = turn1(w0 ^ two_on ^ w2 ^ last);
+    let first = none.shuffle(x, [0, 1, 2, 4]);
+    x ^ turn1(first)
+}
+
+/// The four words after `w0` to `w7`. Each one is made of words that are there already.
+#[inline(always)]
+fn late(w0: u32x4, w1: u32x4, w4: u32x4, w6: u32x4, w7: u32x4) -> u32x4
+    ensures {
+        (m : List ℕ) (i : ℕ)
+        → specs.Bytes m
+        → w0 ≡ specs.four m i
+        → w1 ≡ specs.four m (i + 1)
+        → w4 ≡ specs.four m (i + 4)
+        → w6 ≡ specs.four m (i + 6)
+        → w7 ≡ specs.four m (i + 7)
+        → result ≡ specs.four m (i + 8)
+    }
+{
+    let two_on = w6.shuffle(w7, [2, 3, 4, 5]);
+    turn2(w0 ^ w1 ^ w4 ^ two_on)
+}
+
+/// Writes the vector `i` of the words, each with its constant added.
+#[inline(always)]
+fn keep(w: &mut [u32; 80], i: usize, words: u32x4)
+    requires { i < 20 }
+    ensures {
+        (m : List ℕ) → words ≡ specs.four m i → specs.Keyed m w.old (4 * i) → specs.Keyed m w.new (4 * (i + 1))
+    }
+{
+    let keyed = words + u32x4::splat(K[i / 5]);
+    *chunk_at_mut::<u32, 4>(w, 4 * i) = keyed.to_array();
+}
+
+/// Step 1.
+#[inline(never)]
+pub(crate) fn schedule(block: &[u8], w: &mut [u32; 80])
+    requires { length block.now ≡ 64 }
+    ensures { specs.Keyed block.now w.new 80 }
+{
+    let mut w0 = load(block, 0);
+    let mut w1 = load(block, 1);
+    let mut w2 = load(block, 2);
+    let mut w3 = load(block, 3);
+    keep(w, 0, w0);
+    keep(w, 1, w1);
+    keep(w, 2, w2);
+    keep(w, 3, w3);
+    let mut w4 = early(w0, w1, w2, w3);
+    keep(w, 4, w4);
+    let mut w5 = early(w1, w2, w3, w4);
+    keep(w, 5, w5);
+    let mut w6 = early(w2, w3, w4, w5);
+    keep(w, 6, w6);
+    let mut w7 = early(w3, w4, w5, w6);
+    keep(w, 7, w7);
+    let mut i = 0;
+    while i < 12 {
+        let next = late(w0, w1, w4, w6, w7);
+        keep(w, i + 8, next);
+        w0 = w1;
+        w1 = w2;
+        w2 = w3;
+        w3 = w4;
+        w4 = w5;
+        w5 = w6;
+        w6 = w7;
+        w7 = next;
+        i += 1;
+    }
+}

@@ -1,0 +1,57 @@
+-- Copyright 2026 The openssl-rattle Authors
+-- Copyright 2026 The sha1-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the contracts of the steps inside this crate say. Those for callers don't mention it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.sha1.specs.Fips use add, hash, k, rotl, schedule
+from native.List use drop, get_or, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- ---- The schedule
+
+-- The word W_t for the block `m`
+unfoldable pub word : (m : List ℕ) (t : ℕ) → ℕ
+word m t = get_or (schedule (suc t) m) t 0
+
+-- The vector `i` of them
+abbrev pub four : (m : List ℕ) (i : ℕ) → List ℕ
+four m i = [ word m (4 * i), word m (4 * i + 1), word m (4 * i + 2), word m (4 * i + 3) ]
+
+abbrev pub Bytes : (m : List ℕ) → Type 0
+Bytes m = (j : ℕ) → get_or m j 0 < 256
+
+-- `w` holds the first `n` words, each with the constant of its round added.
+abbrev pub Keyed : (m w : List ℕ) (n : ℕ) → Type 0
+Keyed m w n = (t : ℕ) → t < n → get_or w t 0 ≡ add (word m t) (k t)
+
+-- ---- The rounds
+
+-- A round whose word already has the constant in it
+unfoldable pub turn : (g : ℕ → ℕ → ℕ → ℕ) (x : ℕ) → List ℕ → List ℕ
+turn g x (a ∷ b ∷ c ∷ d ∷ e ∷ []) = [ (rotl 5 a + g b c d + e + x) % 2 ^ 32, a, rotl 30 b, c, d ]
+turn _ _ _ = []
+
+-- `n` of them with the same function, from the word `t` on
+unfoldable pub turns : (g : ℕ → ℕ → ℕ → ℕ) (w : List ℕ) (t n : ℕ) → List ℕ → List ℕ
+turns _ _ _ zero s = s
+turns g w t (suc n) s = turn g (get_or w (t + n) 0) (turns g w t n s)
+
+-- ---- Messages
+
+-- `old` with `new` written over it from `at` on
+abbrev pub paste : (at : ℕ) (old new : List ℕ) → List ℕ
+paste at old new = take at old ++ (new ++ drop (at + length new) old)
+
+-- How many bytes of a message are in whole blocks
+abbrev pub whole : (message : List ℕ) → ℕ
+whole message = 64 * (length message / 64)
+
+-- A hasher holds a message if it has hashed the whole blocks and kept the rest. Its length wraps.
+pub record Holds (iv message h kept : List ℕ) (num len : ℕ) : Type 0 where
+  pub hashed : h ≡ hash iv message (length message / 64)
+  pub count : num ≡ length message % 64
+  pub rest : take num kept ≡ drop (whole message) message
+  pub total : len ≡ length message % 2 ^ 64

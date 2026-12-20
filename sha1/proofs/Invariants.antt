@@ -1,0 +1,54 @@
+-- Copyright 2026 The openssl-rattle Authors
+-- Copyright 2026 The sha1-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.sha1.crate.given use
+    block_api-compress-given, block_api-compress_bytes-given, hasher-bytes_of-given, schedule-schedule-given
+use Rattle.sha1.specs.Fips as fips
+from Rattle.sha1.specs.Internal use Keyed, four
+from native.List use length, take
+from std.Path use ◌≡◌
+
+abbrev pub block_api-compress_bytes {𝓁} : block_api-compress_bytes-given {𝓁, _}
+block_api-compress_bytes = record {
+  loop-i = λ now.
+    (now.i ≤ now.count) × (now.state.old ≡ fips.hash now.args.state.old now.bytes.now now.i);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub block_api-compress {𝓁} : block_api-compress-given {𝓁, _}
+block_api-compress = record {
+  loop-i = λ now.
+    (now.i ≤ length now.blocks.now)
+    × (now.state.old ≡ fips.compress_all now.args.state.old (take now.i now.blocks.now));
+  loop-i-measure = λ now. length now.blocks - now.i;
+}
+
+-- The words so far, and the last 8 vectors of them
+abbrev pub schedule-schedule {𝓁} : schedule-schedule-given {𝓁, _}
+schedule-schedule = record {
+  loop-i = λ now.
+    (now.i ≤ 12) × Keyed now.block.now now.w.old (4 * (now.i + 8))
+    × (now.w0 ≡ four now.block.now now.i)
+    × (now.w1 ≡ four now.block.now (now.i + 1))
+    × (now.w2 ≡ four now.block.now (now.i + 2))
+    × (now.w3 ≡ four now.block.now (now.i + 3))
+    × (now.w4 ≡ four now.block.now (now.i + 4))
+    × (now.w5 ≡ four now.block.now (now.i + 5))
+    × (now.w6 ≡ four now.block.now (now.i + 6))
+    × (now.w7 ≡ four now.block.now (now.i + 7));
+  loop-i-measure = λ now. 12 - now.i;
+}
+
+abbrev pub hasher-bytes_of {𝓁} : hasher-bytes_of-given {𝓁, _}
+hasher-bytes_of = record {
+  loop-i = λ now.
+    (now.i ≤ 5) × (length now.out ≡ 20)
+    × (take (4 * now.i) now.out ≡ fips.bytes_of (take now.i now.h.now));
+  loop-i-measure = λ now. 5 - now.i;
+}

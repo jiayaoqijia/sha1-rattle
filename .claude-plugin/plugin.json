@@ -1,0 +1,12 @@
+{
+  "name": "sha1-rattle",
+  "version": "0.1.0",
+  "description": "Use sha1-rattle, SHA-1 (the crate sha1 0.11.0) with proofs, for Rattle. Only for old protocols and formats, since SHA-1 is broken.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/sha1-rattle",
+  "repository": "https://github.com/jiayaoqijia/sha1-rattle"
+}

@@ -1,0 +1,12 @@
+-- Copyright 2026 The sha1-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `Fips` is the standard. `State` says what a hasher is after a message. The contracts for callers mention nothing
+-- else. `Internal` is for the steps inside this crate.
+
+pub mod Fips
+pub mod Internal
+pub mod State
+pub from Fips use *
+pub from Internal use *
+pub from State use *

@@ -1,0 +1,359 @@
+-- Copyright 2026 The openssl-rattle Authors
+-- Copyright 2026 The sha1-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves. The lemmas that they cite are beside this file.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Chain
+mod Collision
+mod Examples
+pub mod Final
+pub mod Messages
+pub mod Rounds
+pub mod Update
+pub mod Vectors
+pub mod Words
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.sha1.crate.needs use
+    block_api-compress-loop-i-init-goal,
+    block_api-compress-loop-i-preserved-goal,
+    block_api-compress-returns-goal,
+    block_api-compress_bytes-loop-i-init-goal,
+    block_api-compress_bytes-loop-i-preserved-goal,
+    hasher-bytes_of-loop-i-init-goal,
+    hasher-bytes_of-loop-i-preserved-goal,
+    hasher-impl-Digest-for-Sha1-new-returns-goal,
+    hasher-impl-Digest-for-Sha1-update_bytes-returns-goal,
+    hasher-impl-Digest-for-Sha1-update_bytes-returns-then-len-kept-goal,
+    hasher-impl-Sha1-closed-returns-goal,
+    hasher-put-returns-goal,
+    rounds-five-returns-goal,
+    rounds-impl-Mixer-for-Ch-mix-returns-goal,
+    rounds-impl-Mixer-for-Maj-mix-returns-goal,
+    rounds-impl-Mixer-for-Parity-mix-returns-goal,
+    rounds-rounds-returns-goal,
+    rounds-step-returns-goal,
+    rounds-twenty-returns-goal,
+    schedule-early-returns-goal,
+    schedule-keep-returns-goal,
+    schedule-late-returns-goal,
+    schedule-load-returns-goal,
+    schedule-schedule-loop-i-init-goal,
+    schedule-schedule-loop-i-preserved-goal,
+    schedule-turn1-returns-goal,
+    schedule-turn2-returns-goal
+from Rattle.sha1.crate.proofs.Chain use holds-kept, holds-nothing, next-block
+from Rattle.sha1.crate.proofs.Messages use all-next, bytes-next, holds, is-after
+from Rattle.sha1.crate.proofs.Rounds use all-rounds, five-are, five-of, read, step-is, sums-are, twenty-are
+from Rattle.sha1.crate.proofs.Update use final-is, fills, put-is, update-empty, update-filled
+from Rattle.sha1.crate.proofs.Vectors use early-is, keep-is, late-is, load-is, small_bytes, turned
+from Rattle.sha1.crate.proofs.Words use shifted1, shifted2
+use Rattle.sha1.specs.Fips as fips
+from Rattle.sha1.specs.Fips use ch, compress_all, h0, hash, maj, parity, sha1
+from Rattle.sha1.specs.Internal use Bytes, Holds, four, paste
+from native.List use drop, length, length-replicate, replicate, take, take_of_length-le
+from std.List use List, append_assoc, ◌++◌, ◌∷◌, []
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+-- ---- The rounds
+
+pub rounds-impl-Mixer-for-Ch-mix-returns {𝓁} : rounds-impl-Mixer-for-Ch-mix-returns-goal {𝓁}
+unfolding ch
+rounds-impl-Mixer-for-Ch-mix-returns known = refl
+
+pub rounds-impl-Mixer-for-Parity-mix-returns {𝓁} : rounds-impl-Mixer-for-Parity-mix-returns-goal {𝓁}
+unfolding parity
+rounds-impl-Mixer-for-Parity-mix-returns known = refl
+
+pub rounds-impl-Mixer-for-Maj-mix-returns {𝓁} : rounds-impl-Mixer-for-Maj-mix-returns-goal {𝓁}
+unfolding maj
+rounds-impl-Mixer-for-Maj-mix-returns known = refl
+
+pub rounds-step-returns {𝓁} : rounds-step-returns-goal {𝓁}
+rounds-step-returns generics known =
+    step-is _ known.args.a known.args.b known.args.c known.args.d known.args.e known.args.keyed
+      known.wrapping_add.result known.mix.result known.wrapping_add-2.result known.rotate_left.result
+      known.wrapping_add-sum.result known.rotate_left-2.result known.ranges.a known.ranges.b
+      known.wrapping_add.ensures.value known.mix.ensures.value known.wrapping_add-2.ensures.value
+      known.rotate_left.ensures.value known.wrapping_add-sum.ensures.value known.rotate_left-2.ensures.value
+
+pub rounds-five-returns {𝓁} : rounds-five-returns-goal {𝓁}
+rounds-five-returns generics known =
+    five-are _ known.args.w.now _ _ _ _ _ _ known.args.t known.element-w.value known.element-w-2.value
+      known.element-w-3.value known.element-w-4.value known.element-w-5.value known.element-w.is known.element-w-2.is
+      known.element-w-3.is known.element-w-4.is known.element-w-5.is known.step-e1.ensures.value
+      known.step-d1.ensures.value known.step-c1.ensures.value known.step-b2.ensures.value known.step-a2.ensures.value
+
+pub rounds-twenty-returns {𝓁} : rounds-twenty-returns-goal {𝓁}
+rounds-twenty-returns generics known =
+    twenty-are _ known.args.w.now _ _ _ _ _ known.args.t known.five-s5.ensures.value known.five-s10.ensures.value
+      known.five-s15.ensures.value known.five.ensures.value
+
+pub rounds-rounds-returns {𝓁} : rounds-rounds-returns-goal {𝓁}
+rounds-rounds-returns known m keyed =
+    let start : known.args.h.old
+        ≡ [ known.element-h.value, known.element-h-2.value, known.element-h-3.value, known.element-h-4.value,
+          known.element-h-5.value ] =
+      five-of known.args.h.old known.element-h.value known.element-h-2.value known.element-h-3.value
+        known.element-h-4.value known.element-h-5.value known.ranges.h-length known.element-h.is known.element-h-2.is
+        known.element-h-3.is known.element-h-4.is known.element-h-5.is in
+    let a : ℕ = known.twenty-a.result.0 in
+    let b : ℕ = known.twenty-a.result.1 in
+    let c : ℕ = known.twenty-a.result.2 in
+    let d : ℕ = known.twenty-a.result.3 in
+    let e : ℕ = known.twenty-a.result.4 in
+    let state : [ a, b, c, d, e ] ≡ fips.rounds 80 (fips.schedule 80 m) known.args.h.old =
+      all-rounds m known.args.w.now _ _ _ _ _ keyed known.twenty-s20.ensures.value known.twenty-s40.ensures.value
+        known.twenty-s60.ensures.value known.twenty-a.ensures.value
+      ∙ ap (fips.rounds 80 (fips.schedule 80 m)) (sym start) in
+    known.end-h
+    ∙ (λ i.
+        [ known.wrapping_add.ensures.value i, known.wrapping_add-2.ensures.value i,
+          known.wrapping_add-3.ensures.value i, known.wrapping_add-4.ensures.value i,
+          known.wrapping_add-5.ensures.value i ])
+    ∙ sums-are a b c d e known.element-h.value known.element-h-2.value known.element-h-3.value known.element-h-4.value
+        known.element-h-5.value known.args.h.old m state start
+
+-- ---- The schedule
+
+pub schedule-load-returns {𝓁} : schedule-load-returns-goal {𝓁}
+schedule-load-returns known =
+    load-is known.args.block.now known.from_array-bytes.result known.lowest_first.result known.from_le_bytes.result
+      known.args.i known.requires.0 known.requires.1 known.from_le_bytes.range-length known.from_le_bytes.range-lanes
+      (known.from_array-bytes.ensures.value ∙ known.copy_chunk_at.ensures.value) known.lowest_first.is
+      known.from_le_bytes.ensures.value
+
+pub schedule-turn1-returns {𝓁} : schedule-turn1-returns-goal {𝓁}
+schedule-turn1-returns known =
+    turned 1 31 shifted1 known.args.x known.splat.result known.splat-2.result known.shl.result known.shr.result
+      known.bitor.result known.ranges.x-length known.ranges.x-lanes known.splat.ensures.value known.shl.ensures.value
+      known.splat-2.ensures.value known.shr.ensures.value known.bitor.ensures.value
+
+pub schedule-turn2-returns {𝓁} : schedule-turn2-returns-goal {𝓁}
+schedule-turn2-returns known =
+    turned 2 30 shifted2 known.args.x known.splat.result known.splat-2.result known.shl.result known.shr.result
+      known.bitor.result known.ranges.x-length known.ranges.x-lanes known.splat.ensures.value known.shl.ensures.value
+      known.splat-2.ensures.value known.shr.ensures.value known.bitor.ensures.value
+
+pub schedule-early-returns {𝓁} : schedule-early-returns-goal {𝓁}
+schedule-early-returns known =
+    early-is known.args.w0 known.args.w1 known.args.w2 known.args.w3 known.splat-none.result known.two_on.result
+      known.bitxor.result known.bitxor-2.result known.last.result known.bitxor-3.result known.turn1-x.result
+      known.first.result known.turn1.result known.bitxor-4.result known.splat-none.ensures.value known.two_on.is
+      known.last.is known.bitxor.ensures.value known.bitxor-2.ensures.value known.bitxor-3.ensures.value
+      known.turn1-x.ensures.value known.first.is known.turn1.ensures.value known.bitxor-4.ensures.value
+
+pub schedule-late-returns {𝓁} : schedule-late-returns-goal {𝓁}
+schedule-late-returns known =
+    late-is known.args.w0 known.args.w1 known.args.w4 known.args.w6 known.args.w7 known.two_on.result
+      known.bitxor.result known.bitxor-2.result known.bitxor-3.result known.turn2.result known.two_on.is
+      known.bitxor.ensures.value known.bitxor-2.ensures.value known.bitxor-3.ensures.value known.turn2.ensures.value
+
+pub schedule-keep-returns {𝓁} : schedule-keep-returns-goal {𝓁}
+schedule-keep-returns known m is_words so_far =
+    let copied : known.chunk_at_mut.result.new ≡ known.add-keyed.result =
+      known.end-value ∙ known.to_array-chunk_at_mut.ensures.value in
+    let after_it : known.args.w.new
+        ≡ take (4 * known.args.i) known.args.w.old
+          ++ (known.add-keyed.result ++ drop (4 * known.args.i + 4) known.args.w.old) =
+      known.chunk_at_mut.ensures.after (ap length copied ∙ known.add-keyed.range-length)
+      ∙ ap (λ it. (take (4 * known.args.i) known.args.w.old ++ it) ++ drop (4 * known.args.i + 4) known.args.w.old)
+          copied
+      ∙ append_assoc (take (4 * known.args.i) known.args.w.old) known.add-keyed.result
+          (drop (4 * known.args.i + 4) known.args.w.old) in
+    keep-is m known.args.w.old known.args.w.new known.args.words known.splat.result known.add-keyed.result known.args.i
+      known.element-value.value known.requires known.ranges.w-length known.element-value.is known.splat.ensures.value
+      known.add-keyed.ensures.value after_it is_words so_far
+
+pub schedule-schedule-loop-i-init {𝓁} : schedule-schedule-loop-i-init-goal {𝓁}
+schedule-schedule-loop-i-init known =
+    let m : List ℕ = known.args.block.now in
+    let bytes : Bytes m = small_bytes m known.ranges.block-items in
+    let w0 = known.load-w0.ensures.value in
+    let w1 = known.load-w1.ensures.value in
+    let w2 = known.load-w2.ensures.value in
+    let w3 = known.load-w3.ensures.value in
+    let w4 = known.early-w4.ensures.value m 0 bytes w0 w1 w2 w3 in
+    let w5 = known.early-w5.ensures.value m 1 bytes w1 w2 w3 w4 in
+    let w6 = known.early-w6.ensures.value m 2 bytes w2 w3 w4 w5 in
+    let w7 = known.early-w7.ensures.value m 3 bytes w3 w4 w5 w6 in
+    let k0 = known.keep.ensures.value m w0 (λ t below. absurd omega) in
+    let k1 = known.keep-2.ensures.value m w1 k0 in
+    let k2 = known.keep-3.ensures.value m w2 k1 in
+    let k3 = known.keep-4.ensures.value m w3 k2 in
+    let k4 = known.keep-5.ensures.value m w4 k3 in
+    let k5 = known.keep-6.ensures.value m w5 k4 in
+    let k6 = known.keep-7.ensures.value m w6 k5 in
+    let k7 = known.keep-8.ensures.value m w7 k6 in
+    (omega, k7, w0, w1, w2, w3, w4, w5, w6, w7)
+
+pub schedule-schedule-loop-i-preserved {𝓁} : schedule-schedule-loop-i-preserved-goal {𝓁}
+schedule-schedule-loop-i-preserved known =
+    let m : List ℕ = known.args.block.now in
+    let i : ℕ = known.loop-i.i in
+    let bytes : Bytes m = small_bytes m known.ranges.block-items in
+    let held = known.loop-i.invariant in
+    let next = known.late-next.ensures.value m i bytes held.2 held.3 held.6 held.8 held.9 in
+    rw known.i.is
+      (omega (known.loop-i-test.is), λ t below. known.keep-9.ensures.value m next held.1 t (omega (below)),
+        held.3, at m (i + 2) (i + 1 + 1) _ omega held.4, at m (i + 3) (i + 1 + 2) _ omega held.5,
+        at m (i + 4) (i + 1 + 3) _ omega held.6, at m (i + 5) (i + 1 + 4) _ omega held.7,
+        at m (i + 6) (i + 1 + 5) _ omega held.8, at m (i + 7) (i + 1 + 6) _ omega held.9,
+        at m (i + 8) (i + 1 + 7) _ omega next)
+  where
+    at : (m : List ℕ) (i j : ℕ) (w : List ℕ) → i ≡ j → w ≡ four m i → w ≡ four m j
+    at m i j w same is = is ∙ ap (four m) same
+
+-- ---- Blocks
+
+pub block_api-compress_bytes-loop-i-init {𝓁} : block_api-compress_bytes-loop-i-init-goal {𝓁}
+unfolding hash
+block_api-compress_bytes-loop-i-init known = (omega, refl)
+
+pub block_api-compress_bytes-loop-i-preserved {𝓁} : block_api-compress_bytes-loop-i-preserved-goal {𝓁}
+block_api-compress_bytes-loop-i-preserved known =
+    (omega (known.loop-i-test.is, known.i.is),
+      rw known.i.is
+        (known.rounds.ensures.value known.index.result.now known.schedule.ensures.value
+        ∙ ap (λ h. fips.compress h known.index.result.now) known.loop-i.invariant.1
+        ∙ next-block known.args.state.old known.args.bytes.now known.index.result.now known.loop-i.i
+            known.index.ensures.value))
+
+pub block_api-compress-loop-i-init {𝓁} : block_api-compress-loop-i-init-goal {𝓁}
+unfolding compress_all
+block_api-compress-loop-i-init known = (omega, refl)
+
+pub block_api-compress-loop-i-preserved {𝓁} : block_api-compress-loop-i-preserved-goal {𝓁}
+block_api-compress-loop-i-preserved known =
+    (omega (known.loop-i-test.is, known.len.ensures.value, known.i.is),
+      rw known.i.is
+        (known.rounds.ensures.value known.element-blocks.value known.schedule.ensures.value
+        ∙ ap (λ h. fips.compress h known.element-blocks.value) known.loop-i.invariant.1
+        ∙ all-next known.args.state.old known.element-blocks.value known.args.blocks.now known.loop-i.i
+            known.element-blocks.is))
+
+pub block_api-compress-returns {𝓁} : block_api-compress-returns-goal {𝓁}
+block_api-compress-returns known =
+    let all : length known.args.blocks.now ≤ known.loop-i.i = omega (known.loop-i-test.is, known.len.ensures.value) in
+    known.end-state ∙ known.loop-i.invariant.1
+    ∙ ap (compress_all known.args.state.old) (take_of_length-le known.args.blocks.now all)
+
+-- ---- Messages
+
+pub hasher-put-returns {𝓁} : hasher-put-returns-goal {𝓁}
+hasher-put-returns known =
+    known.end-target
+    ∙ put-is known.args.target.old known.args.source.now known.borrow-split_at_mut.new
+        known.split_at_mut.result.0.old known.split_at_mut.result.0.new
+        known.split_at_mut.result.1.old known.split_at_mut.result.1.new
+        known.split_at_mut-2.result.0.new known.split_at_mut-2.result.1.old
+        known.split_at_mut-2.result.1.new known.args.at known.len.result known.len.ensures.value
+        known.split_at_mut.ensures.front known.split_at_mut.ensures.rest
+        known.split_at_mut.ensures.writes_back known.end-value-2.0 known.split_at_mut-2.ensures.rest
+        (known.end-value-2.1.0 ∙ known.split_at_mut-2.ensures.writes_back)
+        (known.end-value.0 ∙ known.copy_from_slice.ensures.value) known.end-value.1.0
+
+pub hasher-bytes_of-loop-i-init {𝓁} : hasher-bytes_of-loop-i-init-goal {𝓁}
+unfolding fips.bytes_of
+hasher-bytes_of-loop-i-init known = (omega, length-replicate 20 0, refl)
+
+pub hasher-bytes_of-loop-i-preserved {𝓁} : hasher-bytes_of-loop-i-preserved-goal {𝓁}
+hasher-bytes_of-loop-i-preserved known =
+    (omega (known.loop-i-test.is, known.i.is), known.ranges-returned-out.out-length,
+      rw known.i.is
+        (ap (take (4 * (known.loop-i.i + 1)))
+          (known.put.ensures.value
+          ∙ ap (paste (4 * known.loop-i.i) known.loop-i.out) known.to_be_bytes.ensures.value)
+        ∙ bytes-next known.loop-i.out known.args.h.now known.loop-i.i known.element-h.value
+            (omega (known.loop-i-test.is, known.loop-i.invariant.1)) known.element-h.is
+            known.loop-i.invariant.2))
+
+pub hasher-impl-Sha1-closed-returns {𝓁} : hasher-impl-Sha1-closed-returns-goal {𝓁}
+unfolding sha1
+hasher-impl-Sha1-closed-returns known message got_it =
+    let h : List ℕ = known.fields_of-self.h in
+    let len : ℕ = known.fields_of-self.len in
+    let buffer : List ℕ = known.fields_of-self.buffer in
+    let num : ℕ = known.kept.result in
+    let held = holds message h buffer num len known.kept.is (sym known.fields_of-self.is ∙ got_it) in
+    let count : ℕ = known.if-kept-lt56.count in
+    let case : ((num < 56) × (count ≡ 1)) ⊎ ((56 ≤ num) × (count ≡ 2)) =
+      elim known.if-kept-lt56.branch [
+        | inl way ↦ inl (way.if-kept-lt56.is, way.count-is)
+        | inr way ↦ inr (way.if-kept-lt56.is, way.count-is)
+      ] in
+    let few : count ≤ 2 = elim case [ inl one ↦ omega one.1 | inr two ↦ omega two.1 ] in
+    known.bytes_of.ensures.value
+    ∙ final-is h0 message h buffer known.split_at.result.0.now known.borrow-put.new known.borrow-put-2.new
+        known.to_be_bytes.result known.borrow-compress_bytes.new num len count known.wrapping_mul.result held
+        known.ranges-fields_of-self.self-buffer-length (omega (known.kept.is)) few
+        (fills num (length message) count held.count case) known.split_at.ensures.front known.put.ensures.value
+        known.wrapping_mul.ensures.value known.to_be_bytes.range-length known.to_be_bytes.ensures.value
+        known.put-2.ensures.value known.ranges-returned-last-2.last-length known.compress_bytes.ensures.value
+
+pub hasher-impl-Digest-for-Sha1-new-returns {𝓁} : hasher-impl-Digest-for-Sha1-new-returns-goal {𝓁}
+unfolding h0
+hasher-impl-Digest-for-Sha1-new-returns known =
+    is-after [] h0 (replicate 64 0) 0 0 (holds-nothing h0 (replicate 64 0))
+
+pub hasher-impl-Digest-for-Sha1-update_bytes-returns-then-len-kept {𝓁} :
+    hasher-impl-Digest-for-Sha1-update_bytes-returns-then-len-kept-goal {𝓁}
+hasher-impl-Digest-for-Sha1-update_bytes-returns-then-len-kept known message got_it =
+    let h : List ℕ = known.fields_of-self.h in
+    let len : ℕ = known.fields_of-self.len in
+    let buffer : List ℕ = known.fields_of-self.buffer in
+    let num : ℕ = known.kept.result in
+    let piece : List ℕ = known.args.bytes.now in
+    let held = holds message h buffer num len known.kept.is (sym known.fields_of-self.is ∙ got_it) in
+    known.end-self
+    ∙ is-after (message ++ piece) h known.borrow-put.new (num + length piece) known.wrapping_add-len.result
+        (holds-kept h0 message h buffer known.borrow-put.new piece num len (num + length piece)
+          known.wrapping_add-len.result held known.ranges-fields_of-self.self-buffer-length
+          (omega (known.if-len-kept.is, known.len-2.ensures.value)) known.put.ensures.value refl
+          (known.wrapping_add-len.ensures.value ∙ ap (λ n. (len + n) % 2 ^ 64) known.len.ensures.value))
+
+pub hasher-impl-Digest-for-Sha1-update_bytes-returns {𝓁} :
+    hasher-impl-Digest-for-Sha1-update_bytes-returns-goal {𝓁}
+hasher-impl-Digest-for-Sha1-update_bytes-returns known message got_it =
+    let h : List ℕ = known.fields_of-self.h in
+    let len : ℕ = known.fields_of-self.len in
+    let len2 : ℕ = known.wrapping_add-len.result in
+    let buffer : List ℕ = known.fields_of-self.buffer in
+    let num : ℕ = known.kept.result in
+    let piece : List ℕ = known.args.bytes.now in
+    let rest : List ℕ = known.if-kept-ne0.rest.now in
+    let tail : List ℕ = known.split_at.result.1.now in
+    let h2 : List ℕ = known.borrow-compress_bytes-2.new in
+    let buffer2 : List ℕ = known.borrow-put-2.new in
+    let blocks : ℕ = known.count.result in
+    let held = holds message h buffer num len known.kept.is (sym known.fields_of-self.is ∙ got_it) in
+    let count : blocks ≡ length rest / 64 = known.count.is ∙ ap (λ n. n / 64) known.len-3.ensures.value in
+    let total : len2 ≡ (len + length piece) % 2 ^ 64 =
+      known.wrapping_add-len.ensures.value ∙ ap (λ n. (len + n) % 2 ^ 64) known.len.ensures.value in
+    let held2 : Holds h0 (message ++ piece) h2 buffer2 (length tail) len2 =
+      elim known.if-kept-ne0.branch [
+        | inl way ↦
+          update-filled h0 message h buffer piece way.split_at-first.result.0.now rest
+            way.borrow-put-then-kept-ne0.new known.if-kept-ne0.self-h h2 known.if-kept-ne0.self-buffer tail buffer2 num
+            len blocks (length tail) len2 held known.ranges-fields_of-self.self-buffer-length (omega (known.kept.is))
+            (omega (known.if-len-kept.is, known.len-2.ensures.value)) way.split_at-first.ensures.front
+            (ap (λ r. r.now) way.rest-is ∙ way.split_at-first.ensures.rest) way.put-then-kept-ne0.ensures.value
+            (way.self-h-is ∙ way.compress_bytes.ensures.value) count known.compress_bytes-2.ensures.value
+            known.split_at.ensures.rest known.put-2.ensures.value refl total
+        | inr way ↦
+          update-empty h0 message h buffer piece h2 known.if-kept-ne0.self-buffer tail buffer2 num len blocks
+            (length tail) len2 held way.if-kept-ne0.is (count ∙ ap (λ r. length r.now / 64) way.rest-is)
+            (known.compress_bytes-2.ensures.value
+            ∙ ap (λ s. hash s rest blocks) way.self-h-is
+            ∙ ap (λ r. hash h r.now blocks) way.rest-is)
+            (known.split_at.ensures.rest ∙ ap (λ r. drop (64 * blocks) r.now) way.rest-is) known.put-2.ensures.value
+            refl total
+      ] in
+    known.end-self ∙ is-after (message ++ piece) h2 buffer2 (length tail) len2 held2

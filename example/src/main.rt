@@ -1,0 +1,53 @@
+// Copyright 2026 The sha1-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Computes names of git objects, which are SHA-1 digests, and proves of what.
+
+#![targets("x86_64-linux")]
+
+use sha1::{Digest, Sha1};
+
+ghost { from Rattle.sha1.specs use sha1 };
+
+/// The name that git gives an object: the digest of a header, and then the content.
+#[total]
+pub fn object_name(header: &[u8], content: &[u8]) -> [u8; 20]
+    ensures { result ≡ sha1 (header.now ++ content.now) }
+{
+    let mut hasher = Sha1::new();
+    hasher.update(header);
+    hasher.update(content);
+    hasher.finalize()
+}
+
+/// The digests of two messages that start alike. The start is hashed once.
+#[total]
+pub fn with_start(start: &[u8], first: &[u8], second: &[u8]) -> ([u8; 20], [u8; 20])
+    ensures one { result.0 ≡ sha1 (start.now ++ first.now) }
+    ensures two { result.1 ≡ sha1 (start.now ++ second.now) }
+{
+    let mut hasher = Sha1::new_with_prefix(start);
+    let other = hasher.clone();
+    hasher.update(first);
+    (hasher.finalize(), other.chain_update(second).finalize())
+}
+
+/// Prints a digest in hexadecimal.
+#[unconfined]
+fn show(what: &str, digest: &[u8; 20]) {
+    print!("{}: ", what);
+    for byte in digest {
+        print!("{:02x}", byte);
+    }
+    println!();
+}
+
+#[unconfined]
+fn main() {
+    show("abc", &Sha1::digest("abc"));
+    show("a git blob with the text hello", &object_name(b"blob 5\0", b"hello"));
+    let (one, two) = with_start(b"blob 4\0", b"lamp", b"desk");
+    show("lamp", &one);
+    show("desk", &two);
+    assert!(one == object_name(b"blob 4\0", b"lamp") && one != two);
+}

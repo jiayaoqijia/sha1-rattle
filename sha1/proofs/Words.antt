@@ -1,0 +1,234 @@
+-- Copyright 2026 The sha1-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas on words and the schedule. From the word 32 on, each is ROTL^2 of 4 words that are at least 6 places back.
+
+from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.sha1.specs.Fips use expand, rotl, schedule, word_at
+from Rattle.sha1.specs.Internal use Bytes, word
+from native.Bits use
+    bit_xor-div-two-pow, bit_xor-lt-two-pow, bit_xor-mod-two-pow, bit_xor-mul-two-pow, digit_laws, eq_of_test_bit-eq,
+    bit_xor-zero, mul-two-pow-bit_or, mul-two-pow-bit_xor
+from native.Bool use ltb
+from native.List use get_or, length
+from std.Bool use cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Rotations
+
+-- The library's rotation
+pub turned5 : (x : ℕ) → x < 2 ^ 32 → (x * 2 ^ 5 + x / 2 ^ 27) % 2 ^ 32 ≡ rotl 5 x
+turned5 x small = omega
+
+pub turned30 : (x : ℕ) → x < 2 ^ 32 → (x * 2 ^ 30 + x / 2 ^ 2) % 2 ^ 32 ≡ rotl 30 x
+turned30 x small = omega
+
+-- The same from two shifts. No bit comes from both.
+pub shifted1 : (x : ℕ) → x < 2 ^ 32 → bit_or (x * 2 ^ 1 % 2 ^ 32) (x / 2 ^ 31) ≡ rotl 1 x
+shifted1 x small =
+    let low : x * 2 ^ 1 % 2 ^ 32 ≡ x % 2 ^ 31 * 2 ^ 1 = omega in
+    let high : x / 2 ^ 31 < 2 ^ 1 = omega in
+    ap (λ y. bit_or y (x / 2 ^ 31)) low ∙ mul-two-pow-bit_or 1 (x % 2 ^ 31) (x / 2 ^ 31) high ∙ omega
+
+pub shifted2 : (x : ℕ) → x < 2 ^ 32 → bit_or (x * 2 ^ 2 % 2 ^ 32) (x / 2 ^ 30) ≡ rotl 2 x
+shifted2 x small =
+    let low : x * 2 ^ 2 % 2 ^ 32 ≡ x % 2 ^ 30 * 2 ^ 2 = omega in
+    let high : x / 2 ^ 30 < 2 ^ 2 = omega in
+    ap (λ y. bit_or y (x / 2 ^ 30)) low ∙ mul-two-pow-bit_or 2 (x % 2 ^ 30) (x / 2 ^ 30) high ∙ omega
+
+-- ROTL^1 as a xor
+as_xor : (x : ℕ) → x < 2 ^ 32 → rotl 1 x ≡ bit_xor (x % 2 ^ 31 * 2 ^ 1) (x / 2 ^ 31)
+as_xor x small =
+    let high : x / 2 ^ 31 < 2 ^ 1 = omega in
+    sym (mul-two-pow-bit_xor 1 (x % 2 ^ 31) (x / 2 ^ 31) high ∙ omega)
+
+swap : (a b c d : ℕ) → bit_xor (bit_xor a b) (bit_xor c d) ≡ bit_xor (bit_xor a c) (bit_xor b d)
+swap a b c d = eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf
+
+pub turn-xor : (x y : ℕ) → x < 2 ^ 32 → y < 2 ^ 32 → rotl 1 (bit_xor x y) ≡ bit_xor (rotl 1 x) (rotl 1 y)
+turn-xor x y small_x small_y =
+    as_xor (bit_xor x y) (bit_xor-lt-two-pow 32 x y small_x small_y)
+    ∙ ap (λ z. bit_xor (z * 2 ^ 1) (bit_xor x y / 2 ^ 31)) (bit_xor-mod-two-pow 31 x y)
+    ∙ ap (λ z. bit_xor z (bit_xor x y / 2 ^ 31)) (bit_xor-mul-two-pow 1 (x % 2 ^ 31) (y % 2 ^ 31))
+    ∙ ap (bit_xor (bit_xor (x % 2 ^ 31 * 2 ^ 1) (y % 2 ^ 31 * 2 ^ 1))) (bit_xor-div-two-pow 31 x y)
+    ∙ swap (x % 2 ^ 31 * 2 ^ 1) (y % 2 ^ 31 * 2 ^ 1) (x / 2 ^ 31) (y / 2 ^ 31)
+    ∙ ap (λ z. bit_xor z (bit_xor (y % 2 ^ 31 * 2 ^ 1) (y / 2 ^ 31))) (sym (as_xor x small_x))
+    ∙ ap (bit_xor (rotl 1 x)) (sym (as_xor y small_y))
+
+twice : (x : ℕ) → x < 2 ^ 32 → rotl 1 (rotl 1 x) ≡ rotl 2 x
+twice x small = omega
+
+turn-small : (x : ℕ) → x < 2 ^ 32 → rotl 1 x < 2 ^ 32
+turn-small x small = omega
+
+abbrev pub xor4 : (a b c d : ℕ) → ℕ
+xor4 a b c d = bit_xor (bit_xor (bit_xor a b) c) d
+
+xor4-small : (a b c d : ℕ) → a < 2 ^ 32 → b < 2 ^ 32 → c < 2 ^ 32 → d < 2 ^ 32 → xor4 a b c d < 2 ^ 32
+xor4-small a b c d is_a is_b is_c is_d =
+    bit_xor-lt-two-pow 32 (bit_xor (bit_xor a b) c) d
+      (bit_xor-lt-two-pow 32 (bit_xor a b) c (bit_xor-lt-two-pow 32 a b is_a is_b) is_c) is_d
+
+turn-xor4 : (a b c d : ℕ) → a < 2 ^ 32 → b < 2 ^ 32 → c < 2 ^ 32 → d < 2 ^ 32
+    → rotl 1 (xor4 a b c d) ≡ xor4 (rotl 1 a) (rotl 1 b) (rotl 1 c) (rotl 1 d)
+turn-xor4 a b c d is_a is_b is_c is_d =
+    let two : bit_xor a b < 2 ^ 32 = bit_xor-lt-two-pow 32 a b is_a is_b in
+    turn-xor (bit_xor (bit_xor a b) c) d (bit_xor-lt-two-pow 32 (bit_xor a b) c two is_c) is_d
+    ∙ ap (λ z. bit_xor z (rotl 1 d)) (turn-xor (bit_xor a b) c two is_c)
+    ∙ ap (λ z. bit_xor (bit_xor z (rotl 1 c)) (rotl 1 d)) (turn-xor a b is_a is_b)
+
+-- ---- The schedule
+
+last : (l : List ℕ) (x : ℕ) → get_or (l ++ [ x ]) (length l) 0 ≡ x
+last [] x = refl
+last (y ∷ l) x = last l x
+
+before : (l : List ℕ) (x t : ℕ) → t < length l → get_or (l ++ [ x ]) t 0 ≡ get_or l t 0
+before [] x t below = absurd omega
+before (y ∷ l) x zero below = refl
+before (y ∷ l) x (suc t) below = before l x t omega
+
+size : (n : ℕ) (m : List ℕ) → length (schedule n m) ≡ n
+unfolding schedule
+size zero m = refl
+size (suc n) m = grind (size n m, native.List.lengths)
+
+-- A longer schedule has the same words.
+pub same_word : (n t : ℕ) (m : List ℕ) → t < n → get_or (schedule n m) t 0 ≡ word m t
+unfolding schedule word
+same_word zero t m below = absurd omega
+same_word (suc n) t m below =
+    let x : ℕ = cond (ltb n 16) (word_at m n) (expand (schedule n m) n) in
+    let cases : (t ≡ n) ⊎ (t < n) = omega in
+    elim cases [
+      | inl now ↦
+        ap (λ it. get_or (schedule (suc n) m) it 0) now ∙ ap (λ it. get_or (schedule (suc it) m) it 0) (sym now)
+      | inr earlier ↦ before (schedule n m) x t (omega (size n m, earlier)) ∙ same_word n t m earlier
+    ]
+
+-- What the two steps of the schedule say of a word
+pub early_word : (m : List ℕ) (t : ℕ) → t < 16 → word m t ≡ word_at m t
+unfolding schedule word
+early_word m t early =
+    let test : ltb t 16 ≡ true = grind in
+    let x : ℕ = cond (ltb t 16) (word_at m t) (expand (schedule t m) t) in
+    ap (λ n. get_or (schedule t m ++ [ x ]) n 0) (sym (size t m))
+    ∙ last (schedule t m) x
+    ∙ ap (λ b. cond b (word_at m t) (expand (schedule t m) t)) test
+
+pub next_word : (m : List ℕ) (t : ℕ)
+    → 16 ≤ t
+    → word m t ≡ rotl 1 (xor4 (word m (t - 3)) (word m (t - 8)) (word m (t - 14)) (word m (t - 16)))
+unfolding expand schedule word
+next_word m t late =
+    let test : ltb t 16 ≡ false = grind in
+    let x : ℕ = cond (ltb t 16) (word_at m t) (expand (schedule t m) t) in
+    let w3 : get_or (schedule t m) (t - 3) 0 ≡ word m (t - 3) = same_word t (t - 3) m omega in
+    let w8 : get_or (schedule t m) (t - 8) 0 ≡ word m (t - 8) = same_word t (t - 8) m omega in
+    let w14 : get_or (schedule t m) (t - 14) 0 ≡ word m (t - 14) = same_word t (t - 14) m omega in
+    let w16 : get_or (schedule t m) (t - 16) 0 ≡ word m (t - 16) = same_word t (t - 16) m omega in
+    ap (λ n. get_or (schedule t m ++ [ x ]) n 0) (sym (size t m))
+    ∙ last (schedule t m) x
+    ∙ ap (λ b. cond b (word_at m t) (expand (schedule t m) t)) test
+    ∙ (λ i. rotl 1 (xor4 (w3 i) (w8 i) (w14 i) (w16 i)))
+
+-- Every word of a block of bytes is below 2 ^ 32.
+small_first : (m : List ℕ) (t : ℕ) → Bytes m → word_at m t < 2 ^ 32
+unfolding word_at
+small_first m t bytes = omega (bytes (4 * t), bytes (4 * t + 1), bytes (4 * t + 2), bytes (4 * t + 3))
+
+small_below : (m : List ℕ) (n t : ℕ) → Bytes m → t < n → word m t < 2 ^ 32
+small_below m zero t bytes below = absurd omega
+small_below m (suc n) t bytes below =
+    let cases : (t < 16) ⊎ (16 ≤ t) = omega in
+    elim cases [
+      | inl early ↦ rw (early_word m t early) (small_first m t bytes)
+      | inr late ↦
+        rw (next_word m t late)
+          (turn-small
+            (xor4 (word m (t - 3)) (word m (t - 8)) (word m (t - 14)) (word m (t - 16)))
+            (xor4-small (word m (t - 3)) (word m (t - 8)) (word m (t - 14)) (word m (t - 16))
+              (small_below m n (t - 3) bytes omega) (small_below m n (t - 8) bytes omega)
+              (small_below m n (t - 14) bytes omega) (small_below m n (t - 16) bytes omega)))
+    ]
+
+pub small_word : (m : List ℕ) (t : ℕ) → Bytes m → word m t < 2 ^ 32
+small_word m t bytes = small_below m (suc t) t bytes omega
+
+-- 12 of the 16 words cancel out in pairs.
+cancel : (a b c d e f g h i j : ℕ)
+    → xor4 (xor4 a b c d) (xor4 b e f g) (xor4 c f h i) (xor4 d g i j) ≡ xor4 j h e a
+cancel a b c d e f g h i j = eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf
+
+at : (m : List ℕ) (t t3 t8 t14 t16 : ℕ)
+    → 16 ≤ t
+    → t - 3 ≡ t3
+    → t - 8 ≡ t8
+    → t - 14 ≡ t14
+    → t - 16 ≡ t16
+    → word m t ≡ rotl 1 (xor4 (word m t3) (word m t8) (word m t14) (word m t16))
+at m t t3 t8 t14 t16 late is3 is8 is14 is16 =
+    next_word m t late ∙ (λ i. rotl 1 (xor4 (word m (is3 i)) (word m (is8 i)) (word m (is14 i)) (word m (is16 i))))
+
+pub late_word : (m : List ℕ) (s : ℕ)
+    → Bytes m
+    → word m (s + 32) ≡ rotl 2 (xor4 (word m s) (word m (s + 4)) (word m (s + 16)) (word m (s + 26)))
+late_word m s bytes =
+    let w : ℕ → ℕ = word m in
+    let small : (t : ℕ) → w t < 2 ^ 32 = λ t. small_word m t bytes in
+    let a : ℕ = xor4 (w (s + 26)) (w (s + 21)) (w (s + 15)) (w (s + 13)) in
+    let b : ℕ = xor4 (w (s + 21)) (w (s + 16)) (w (s + 10)) (w (s + 8)) in
+    let c : ℕ = xor4 (w (s + 15)) (w (s + 10)) (w (s + 4)) (w (s + 2)) in
+    let d : ℕ = xor4 (w (s + 13)) (w (s + 8)) (w (s + 2)) (w s) in
+    let is_a : w (s + 29) ≡ rotl 1 a =
+      at m (s + 29) (s + 26) (s + 21) (s + 15) (s + 13) omega omega omega omega omega in
+    let is_b : w (s + 24) ≡ rotl 1 b = at m (s + 24) (s + 21) (s + 16) (s + 10) (s + 8) omega omega omega omega omega in
+    let is_c : w (s + 18) ≡ rotl 1 c = at m (s + 18) (s + 15) (s + 10) (s + 4) (s + 2) omega omega omega omega omega in
+    let is_d : w (s + 16) ≡ rotl 1 d = at m (s + 16) (s + 13) (s + 8) (s + 2) s omega omega omega omega omega in
+    let small_a : a < 2 ^ 32 =
+      xor4-small (w (s + 26)) (w (s + 21)) (w (s + 15)) (w (s + 13)) (small (s + 26)) (small (s + 21)) (small (s + 15))
+        (small (s + 13)) in
+    let small_b : b < 2 ^ 32 =
+      xor4-small (w (s + 21)) (w (s + 16)) (w (s + 10)) (w (s + 8)) (small (s + 21)) (small (s + 16)) (small (s + 10))
+        (small (s + 8)) in
+    let small_c : c < 2 ^ 32 =
+      xor4-small (w (s + 15)) (w (s + 10)) (w (s + 4)) (w (s + 2)) (small (s + 15)) (small (s + 10)) (small (s + 4))
+        (small (s + 2)) in
+    let small_d : d < 2 ^ 32 =
+      xor4-small (w (s + 13)) (w (s + 8)) (w (s + 2)) (w s) (small (s + 13)) (small (s + 8)) (small (s + 2))
+        (small s) in
+    at m (s + 32) (s + 29) (s + 24) (s + 18) (s + 16) omega omega omega omega omega
+    ∙ (λ i. rotl 1 (xor4 (is_a i) (is_b i) (is_c i) (is_d i)))
+    ∙ ap (rotl 1) (sym (turn-xor4 a b c d small_a small_b small_c small_d))
+    ∙ twice (xor4 a b c d) (xor4-small a b c d small_a small_b small_c small_d)
+    ∙ ap (rotl 2)
+        (cancel (w (s + 26)) (w (s + 21)) (w (s + 15)) (w (s + 13)) (w (s + 16)) (w (s + 10)) (w (s + 8)) (w (s + 4))
+          (w (s + 2)) (w s))
+
+-- The same from the words of section 6.1.2, in the order in which the code takes them
+turned_round : (a b c d : ℕ) → xor4 a b c d ≡ xor4 d c b a
+turned_round a b c d = eq_of_test_bit-eq _ _ λ i. simp digit_laws grind_qf
+
+pub middle_word : (m : List ℕ) (s : ℕ)
+    → word m (s + 16) ≡ rotl 1 (xor4 (word m s) (word m (s + 2)) (word m (s + 8)) (word m (s + 13)))
+middle_word m s =
+    at m (s + 16) (s + 13) (s + 8) (s + 2) s omega omega omega omega omega
+    ∙ ap (rotl 1) (turned_round (word m (s + 13)) (word m (s + 8)) (word m (s + 2)) (word m s))
+
+-- The last word of a vector needs the vector's first, which comes in by itself.
+pub split_word : (m : List ℕ) (s : ℕ)
+    → Bytes m
+    → word m (s + 16)
+      ≡ bit_xor (rotl 1 (xor4 (word m s) (word m (s + 2)) (word m (s + 8)) 0)) (rotl 1 (word m (s + 13)))
+split_word m s bytes =
+    let w : ℕ → ℕ = word m in
+    let three : ℕ = bit_xor (bit_xor (w s) (w (s + 2))) (w (s + 8)) in
+    let small : three < 2 ^ 32 =
+      bit_xor-lt-two-pow 32 (bit_xor (w s) (w (s + 2))) (w (s + 8))
+        (bit_xor-lt-two-pow 32 (w s) (w (s + 2)) (small_word m s bytes) (small_word m (s + 2) bytes))
+        (small_word m (s + 8) bytes) in
+    middle_word m s
+    ∙ turn-xor three (w (s + 13)) small (small_word m (s + 13) bytes)
+    ∙ ap (λ z. bit_xor (rotl 1 z) (rotl 1 (w (s + 13)))) (sym (bit_xor-zero three))

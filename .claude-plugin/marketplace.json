@@ -1,0 +1,15 @@
+{
+  "name": "sha1-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use sha1-rattle, SHA-1 (the crate sha1 0.11.0) with proofs, for Rattle. Only for old protocols and formats, since SHA-1 is broken.",
+  "plugins": [
+    {
+      "name": "sha1-rattle",
+      "source": "./",
+      "description": "Use sha1-rattle, SHA-1 (the crate sha1 0.11.0) with proofs, for Rattle. Only for old protocols and formats, since SHA-1 is broken."
+    }
+  ]
+}

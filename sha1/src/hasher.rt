@@ -1,0 +1,152 @@
+// Copyright The OpenSSL Project Authors. All Rights Reserved.
+// Licensed under the Apache License 2.0 (the "License").
+// Copyright 2026 The openssl-rattle Authors
+// Copyright 2026 The sha1-rattle Authors
+// Modified for Rattle in 2026. The changes are under GPL-3.0-only.
+
+//! Whole messages: the buffer for an unfinished block, and the padding. Both are as in the SHA-256 of openssl-rattle,
+//! whose structure is that of OpenSSL's include/crypto/md32_common.h.
+
+use crate::block_api::compress_bytes;
+use crate::digest::Digest;
+use std::fmt;
+use std::marker::Model;
+
+ghost { from Rattle.core.specs.Traits.Clone use Equal, always };
+
+/// A message that is being hashed with SHA-1. A contract sees it as `specs.Hasher`.
+#[derive(Drop)]
+pub struct Sha1 {
+    h: [u32; 5],
+    /// How many bytes came so far, modulo 2^64.
+    len: u64,
+    /// The bytes since the last whole block. What follows them has no meaning.
+    buffer: [u8; 64],
+}
+
+impl Model for Sha1 {
+    ghost Value = { specs.Hasher };
+    ghost Sha1 = { λ h len buffer. record { value = h; rest = take (len % 64) buffer; size = len } };
+}
+
+/// Writes `source` into `target` from `at` on.
+#[inline(always)]
+fn put(target: &mut [u8], at: usize, source: &[u8])
+    requires { at + length source.now ≤ length target.old }
+    ensures { target.new ≡ specs.paste at target.old source.now }
+{
+    target.split_at_mut(at).1.split_at_mut(source.len()).0.copy_from_slice(source);
+}
+
+/// A hash value as bytes.
+#[inline]
+fn bytes_of(h: &[u32; 5]) -> [u8; 20]
+    ensures { result ≡ specs.bytes_of h.now }
+{
+    let mut out = [0; 20];
+    let mut i = 0;
+    while i < 5 {
+        put(&mut out, 4 * i, &h[i].to_be_bytes());
+        i += 1;
+    }
+    out
+}
+
+impl Sha1 {
+    /// The digest of the message. The hasher stays as it is.
+    #[inline]
+    fn closed(&self) -> [u8; 20]
+        ensures { (message : List ℕ) → self.now ≡ specs.after message → result ≡ specs.sha1 message }
+    {
+        let kept = (self.len % 64) as usize;
+        let mut last = [0; 128];
+        put(&mut last, 0, self.buffer.split_at(kept).0);
+        last[kept] = 0x80;
+        let count = if kept < 56 { 1 } else { 2 };
+        put(&mut last, 64 * count - 8, &self.len.wrapping_mul(8).to_be_bytes());
+        let mut h = self.h;
+        compress_bytes(&mut h, &last, count);
+        bytes_of(&h)
+    }
+}
+
+impl Clone for Sha1 {
+    ghost is_clone = { Equal };
+    ghost exact = { always };
+
+    #[inline]
+    fn clone(&self) -> Sha1 {
+        Sha1 { h: self.h, len: self.len, buffer: self.buffer }
+    }
+}
+
+impl Default for Sha1 {
+    ghost is_default = { λ it. it ≡ specs.after [] };
+
+    #[inline]
+    fn default() -> Sha1 {
+        Sha1::new()
+    }
+}
+
+/// Doesn't show anything of the message.
+impl fmt::Debug for Sha1 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Sha1 { ... }")
+    }
+}
+
+impl Digest for Sha1 {
+    type Output = [u8; 20];
+
+    ghost after = { specs.after };
+    ghost digest_of = { specs.sha1 };
+    ghost size = { 20 };
+
+    #[inline]
+    fn new() -> Sha1 {
+        Sha1 { h: [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0], len: 0, buffer: [0; 64] }
+    }
+
+    #[inline]
+    fn update_bytes(&mut self, bytes: &[u8]) {
+        let kept = (self.len % 64) as usize;
+        self.len = self.len.wrapping_add(bytes.len() as u64);
+        if bytes.len() < 64 - kept {
+            put(&mut self.buffer, kept, bytes);
+            return;
+        }
+        let mut rest = bytes;
+        if kept != 0 {
+            let (first, others) = bytes.split_at(64 - kept);
+            put(&mut self.buffer, kept, first);
+            compress_bytes(&mut self.h, &self.buffer, 1);
+            rest = others;
+        }
+        let count = rest.len() / 64;
+        compress_bytes(&mut self.h, rest, count);
+        put(&mut self.buffer, 0, rest.split_at(64 * count).1);
+    }
+
+    #[inline]
+    fn finalize(self) -> [u8; 20] {
+        self.closed()
+    }
+
+    #[inline]
+    fn finalize_reset(&mut self) -> [u8; 20] {
+        let digest = self.closed();
+        *self = Sha1::new();
+        digest
+    }
+
+    #[inline]
+    fn reset(&mut self) {
+        *self = Sha1::new();
+    }
+
+    #[inline]
+    fn output_size() -> usize {
+        20
+    }
+}

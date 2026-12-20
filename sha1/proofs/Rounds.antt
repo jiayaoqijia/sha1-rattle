@@ -1,0 +1,181 @@
+-- Copyright 2026 The openssl-rattle Authors
+-- Copyright 2026 The sha1-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas on the rounds: from one step of the code to the 80 rounds of the standard.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.sha1.crate.proofs.Words use same_word, turned30, turned5
+from Rattle.sha1.specs.Fips use add, ch, compress, f, k, maj, parity, rotl, round, rounds, schedule, sums
+from Rattle.sha1.specs.Internal use Keyed, turn, turns, word
+from native.Bool use ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub read : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ some x → get_or l i 0 ≡ x
+read [] i x is = absurd cc
+read (y ∷ l) zero x is = cc
+read (y ∷ l) (suc i) x is = read l i x is
+
+-- One step, from the results of the operations that the code does
+pub step-is : (g : ℕ → ℕ → ℕ → ℕ) (a b c d e x s1 mixed s2 high s turned : ℕ)
+    → a < 2 ^ 32
+    → b < 2 ^ 32
+    → s1 ≡ add e x
+    → mixed ≡ g b c d
+    → s2 ≡ add s1 mixed
+    → high ≡ (a * 2 ^ 5 + a / 2 ^ 27) % 2 ^ 32
+    → s ≡ add s2 high
+    → turned ≡ (b * 2 ^ 30 + b / 2 ^ 2) % 2 ^ 32
+    → [ s, a, turned, c, d ] ≡ turn g x [ a, b, c, d, e ]
+unfolding turn
+step-is g a b c d e x s1 mixed s2 high s turned small_a small_b is1 is_mixed is2 is_high is_s is_turned =
+    let high5 : high ≡ rotl 5 a = is_high ∙ turned5 a small_a in
+    let sum : s ≡ (rotl 5 a + mixed + e + x) % 2 ^ 32 = omega only (is1, is2, high5, is_s) in
+    (λ i. [ (sum ∙ ap (λ m. (rotl 5 a + m + e + x) % 2 ^ 32) is_mixed) i, a, (is_turned ∙ turned30 b small_b) i, c, d ])
+
+-- Five steps, where each state is the last one with its variables moved on
+pub five-are : (g : ℕ → ℕ → ℕ → ℕ) (w s0 s1 s2 s3 s4 s5 : List ℕ) (t x0 x1 x2 x3 x4 : ℕ)
+    → get_elem? w t ≡ some x0
+    → get_elem? w (t + 1) ≡ some x1
+    → get_elem? w (t + 2) ≡ some x2
+    → get_elem? w (t + 3) ≡ some x3
+    → get_elem? w (t + 4) ≡ some x4
+    → s1 ≡ turn g x0 s0
+    → s2 ≡ turn g x1 s1
+    → s3 ≡ turn g x2 s2
+    → s4 ≡ turn g x3 s3
+    → s5 ≡ turn g x4 s4
+    → s5 ≡ turns g w t 5 s0
+unfolding turns
+five-are g w s0 s1 s2 s3 s4 s5 t x0 x1 x2 x3 x4 is0 is1 is2 is3 is4 e1 e2 e3 e4 e5 =
+    let none : t ≡ t + 0 = omega in
+    let w0 : x0 ≡ get_or w (t + 0) 0 = sym (read w t x0 is0) ∙ ap (λ n. get_or w n 0) none in
+    let w1 : x1 ≡ get_or w (t + 1) 0 = sym (read w (t + 1) x1 is1) in
+    let w2 : x2 ≡ get_or w (t + 2) 0 = sym (read w (t + 2) x2 is2) in
+    let w3 : x3 ≡ get_or w (t + 3) 0 = sym (read w (t + 3) x3 is3) in
+    let w4 : x4 ≡ get_or w (t + 4) 0 = sym (read w (t + 4) x4 is4) in
+    let r1 : s1 ≡ turns g w t 1 s0 = e1 ∙ ap (λ x. turn g x s0) w0 in
+    let r2 : s2 ≡ turns g w t 2 s0 = e2 ∙ (λ i. turn g (w1 i) (r1 i)) in
+    let r3 : s3 ≡ turns g w t 3 s0 = e3 ∙ (λ i. turn g (w2 i) (r2 i)) in
+    let r4 : s4 ≡ turns g w t 4 s0 = e4 ∙ (λ i. turn g (w3 i) (r3 i)) in
+    e5 ∙ (λ i. turn g (w4 i) (r4 i))
+
+turns-more : (g : ℕ → ℕ → ℕ → ℕ) (w s : List ℕ) (t n j : ℕ)
+    → turns g w (t + n) j (turns g w t n s) ≡ turns g w t (n + j) s
+unfolding turns
+turns-more g w s t n zero =
+    let none : n ≡ n + 0 = omega in
+    ap (λ count. turns g w t count s) none
+turns-more g w s t n (suc j) =
+    let place : t + n + j ≡ t + (n + j) = omega in
+    let count : suc (n + j) ≡ n + suc j = omega in
+    ap (λ p. turn g (get_or w p 0) (turns g w (t + n) j (turns g w t n s))) place
+    ∙ ap (turn g (get_or w (t + (n + j)) 0)) (turns-more g w s t n j)
+    ∙ ap (λ it. turns g w t it s) count
+
+pub twenty-are : (g : ℕ → ℕ → ℕ → ℕ) (w s0 s5 s10 s15 s20 : List ℕ) (t : ℕ)
+    → s5 ≡ turns g w t 5 s0
+    → s10 ≡ turns g w (t + 5) 5 s5
+    → s15 ≡ turns g w (t + 10) 5 s10
+    → s20 ≡ turns g w (t + 15) 5 s15
+    → s20 ≡ turns g w t 20 s0
+twenty-are g w s0 s5 s10 s15 s20 t e5 e10 e15 e20 =
+    let r10 : s10 ≡ turns g w t 10 s0 = e10 ∙ ap (turns g w (t + 5) 5) e5 ∙ turns-more g w s0 t 5 5 in
+    let r15 : s15 ≡ turns g w t 15 s0 = e15 ∙ ap (turns g w (t + 10) 5) r10 ∙ turns-more g w s0 t 10 5 in
+    e20 ∙ ap (turns g w (t + 15) 5) r15 ∙ turns-more g w s0 t 15 5
+
+-- ---- The standard's rounds
+
+-- The code adds the constant to the word before the round.
+turn-round : (g : ℕ → ℕ → ℕ → ℕ) (c w x : ℕ) (s : List ℕ) → x ≡ add w c → turn g x s ≡ round g c w s
+unfolding round turn
+turn-round g c w x [] is = refl
+turn-round g c w x (a ∷ []) is = refl
+turn-round g c w x (a ∷ b ∷ []) is = refl
+turn-round g c w x (a ∷ b ∷ c' ∷ []) is = refl
+turn-round g c w x (a ∷ b ∷ c' ∷ d ∷ []) is = refl
+turn-round g c w x (a ∷ b ∷ c' ∷ d ∷ e ∷ []) is =
+    let m : ℕ = g b c' d in
+    let high : ℕ = rotl 5 a in
+    let sum : (high + m + e + x) % 2 ^ 32 ≡ (high + m + e + c + w) % 2 ^ 32 = omega only (is) in
+    ap (λ y. [ y, a, rotl 30 b, c', d ]) sum
+turn-round g c w x (a ∷ b ∷ c' ∷ d ∷ e ∷ z ∷ rest) is = refl
+
+pub phase : (g : ℕ → ℕ → ℕ → ℕ) (m w start : List ℕ) (t n : ℕ)
+    → Keyed m w 80
+    → t + n ≤ 80
+    → ((j : ℕ) → j < n → f (t + j) ≡ g)
+    → turns g w t n (rounds t (schedule 80 m) start) ≡ rounds (t + n) (schedule 80 m) start
+unfolding rounds turns
+phase g m w start t zero keyed below same =
+    let none : t ≡ t + 0 = omega in
+    ap (λ n. rounds n (schedule 80 m) start) none
+phase g m w start t (suc n) keyed below same =
+    let count : suc (t + n) ≡ t + suc n = omega in
+    let earlier : List ℕ = turns g w t n (rounds t (schedule 80 m) start) in
+    turn-round g (k (t + n)) (word m (t + n)) (get_or w (t + n) 0) earlier (keyed (t + n) omega)
+    ∙ (λ i. round (sym (same n omega) i) (k (t + n)) (sym (same_word 80 (t + n) m omega) i) earlier)
+    ∙ ap (round (f (t + n)) (k (t + n)) (get_or (schedule 80 m) (t + n) 0))
+        (phase g m w start t n keyed omega λ j in_phase. same j omega)
+    ∙ ap (λ it. rounds it (schedule 80 m) start) count
+
+pub all-rounds : (m w start s20 s40 s60 s80 : List ℕ)
+    → Keyed m w 80
+    → s20 ≡ turns ch w 0 20 start
+    → s40 ≡ turns parity w 20 20 s20
+    → s60 ≡ turns maj w 40 20 s40
+    → s80 ≡ turns parity w 60 20 s60
+    → s80 ≡ rounds 80 (schedule 80 m) start
+unfolding f rounds
+all-rounds m w start s20 s40 s60 s80 keyed e20 e40 e60 e80 =
+    let first : (j : ℕ) → j < 20 → f (0 + j) ≡ ch = λ j below.
+      let now : ltb (0 + j) 20 ≡ true = grind in
+      ap (λ b. cond b ch (cond (ltb (0 + j) 40) parity (cond (ltb (0 + j) 60) maj parity))) now in
+    let second : (j : ℕ) → j < 20 → f (20 + j) ≡ parity = λ j below.
+      let past : ltb (20 + j) 20 ≡ false = grind in
+      let now : ltb (20 + j) 40 ≡ true = grind in
+      (λ i. cond (past i) ch (cond (now i) parity (cond (ltb (20 + j) 60) maj parity))) in
+    let third : (j : ℕ) → j < 20 → f (40 + j) ≡ maj = λ j below.
+      let past : ltb (40 + j) 20 ≡ false = grind in
+      let past2 : ltb (40 + j) 40 ≡ false = grind in
+      let now : ltb (40 + j) 60 ≡ true = grind in
+      (λ i. cond (past i) ch (cond (past2 i) parity (cond (now i) maj parity))) in
+    let fourth : (j : ℕ) → j < 20 → f (60 + j) ≡ parity = λ j below.
+      let past : ltb (60 + j) 20 ≡ false = grind in
+      let past2 : ltb (60 + j) 40 ≡ false = grind in
+      let past3 : ltb (60 + j) 60 ≡ false = grind in
+      (λ i. cond (past i) ch (cond (past2 i) parity (cond (past3 i) maj parity))) in
+    let r20 : s20 ≡ rounds 20 (schedule 80 m) start = e20 ∙ phase ch m w start 0 20 keyed omega first in
+    let r40 : s40 ≡ rounds 40 (schedule 80 m) start =
+      e40 ∙ ap (turns parity w 20 20) r20 ∙ phase parity m w start 20 20 keyed omega second in
+    let r60 : s60 ≡ rounds 60 (schedule 80 m) start =
+      e60 ∙ ap (turns maj w 40 20) r40 ∙ phase maj m w start 40 20 keyed omega third in
+    e80 ∙ ap (turns parity w 60 20) r60 ∙ phase parity m w start 60 20 keyed omega fourth
+
+pub five-of : (l : List ℕ) (x0 x1 x2 x3 x4 : ℕ)
+    → length l ≡ 5
+    → get_elem? l 0 ≡ some x0
+    → get_elem? l 1 ≡ some x1
+    → get_elem? l 2 ≡ some x2
+    → get_elem? l 3 ≡ some x3
+    → get_elem? l 4 ≡ some x4
+    → l ≡ [ x0, x1, x2, x3, x4 ]
+five-of [] _ _ _ _ _ size _ _ _ _ _ = absurd omega
+five-of (a ∷ []) _ _ _ _ _ size _ _ _ _ _ = absurd omega
+five-of (a ∷ b ∷ []) _ _ _ _ _ size _ _ _ _ _ = absurd omega
+five-of (a ∷ b ∷ c ∷ []) _ _ _ _ _ size _ _ _ _ _ = absurd omega
+five-of (a ∷ b ∷ c ∷ d ∷ []) _ _ _ _ _ size _ _ _ _ _ = absurd omega
+five-of (a ∷ b ∷ c ∷ d ∷ e ∷ []) x0 x1 x2 x3 x4 size is0 is1 is2 is3 is4 = cc
+five-of (a ∷ b ∷ c ∷ d ∷ e ∷ z ∷ l) _ _ _ _ _ size _ _ _ _ _ = absurd omega
+
+pub sums-are : (a b c d e x0 x1 x2 x3 x4 : ℕ) (hash m : List ℕ)
+    → [ a, b, c, d, e ] ≡ rounds 80 (schedule 80 m) hash
+    → hash ≡ [ x0, x1, x2, x3, x4 ]
+    → [ add a x0, add b x1, add c x2, add d x3, add e x4 ] ≡ compress hash m
+unfolding compress sums
+sums-are a b c d e x0 x1 x2 x3 x4 hash m is_state is_hash =
+    ap (sums [ a, b, c, d, e ]) (sym is_hash) ∙ ap (λ s. sums s hash) is_state

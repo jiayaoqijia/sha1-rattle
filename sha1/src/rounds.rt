@@ -1,0 +1,106 @@
+// Copyright 2026 The sha1-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The 80 rounds of section 6.1.2.
+
+/// The function of `b`, `c` and `d` in 20 of the rounds.
+pub(crate) trait Mixer {
+    ghost f: { ℕ → ℕ → ℕ → ℕ };
+
+    fn mix(b: u32, c: u32, d: u32) -> u32
+        ensures { result ≡ f b c d };
+}
+
+pub(crate) struct Ch;
+pub(crate) struct Parity;
+pub(crate) struct Maj;
+
+impl Mixer for Ch {
+    ghost f = { specs.ch };
+
+    #[inline(always)]
+    fn mix(b: u32, c: u32, d: u32) -> u32 {
+        (b & c) ^ (!b & d)
+    }
+}
+
+impl Mixer for Parity {
+    ghost f = { specs.parity };
+
+    #[inline(always)]
+    fn mix(b: u32, c: u32, d: u32) -> u32 {
+        b ^ c ^ d
+    }
+}
+
+impl Mixer for Maj {
+    ghost f = { specs.maj };
+
+    #[inline(always)]
+    fn mix(b: u32, c: u32, d: u32) -> u32 {
+        (b & c) ^ (b & d) ^ (c & d)
+    }
+}
+
+/// The working variables `a` to `e`.
+type Five = (u32, u32, u32, u32, u32);
+
+/// One round, without moving the variables on: the new `a`, and the new `c`. `keyed` is the word plus the constant.
+#[inline(always)]
+fn step<M: Mixer>(a: u32, b: u32, c: u32, d: u32, e: u32, keyed: u32) -> (u32, u32)
+    ensures { [ result.0, a, result.1, c, d ] ≡ specs.turn M-Mixer.f keyed [ a, b, c, d, e ] }
+{
+    let sum = e.wrapping_add(keyed).wrapping_add(M::mix(b, c, d)).wrapping_add(a.rotate_left(5));
+    (sum, b.rotate_left(30))
+}
+
+/// Five rounds, after which each variable is at its place again.
+#[inline(always)]
+fn five<M: Mixer>(s: Five, w: &[u32; 80], t: usize) -> Five
+    requires { t + 5 ≤ 80 }
+    ensures {
+        [ result.0, result.1, result.2, result.3, result.4 ]
+        ≡ specs.turns M-Mixer.f w.now t 5 [ s.0, s.1, s.2, s.3, s.4 ]
+    }
+{
+    let (a, b, c, d, e) = s;
+    let (e1, b1) = step::<M>(a, b, c, d, e, w[t]);
+    let (d1, a1) = step::<M>(e1, a, b1, c, d, w[t + 1]);
+    let (c1, e2) = step::<M>(d1, e1, a1, b1, c, w[t + 2]);
+    let (b2, d2) = step::<M>(c1, d1, e2, a1, b1, w[t + 3]);
+    let (a2, c2) = step::<M>(b2, c1, d2, e2, a1, w[t + 4]);
+    (a2, b2, c2, d2, e2)
+}
+
+#[inline(always)]
+fn twenty<M: Mixer>(s: Five, w: &[u32; 80], t: usize) -> Five
+    requires { t + 20 ≤ 80 }
+    ensures {
+        [ result.0, result.1, result.2, result.3, result.4 ]
+        ≡ specs.turns M-Mixer.f w.now t 20 [ s.0, s.1, s.2, s.3, s.4 ]
+    }
+{
+    let s5 = five::<M>(s, w, t);
+    let s10 = five::<M>(s5, w, t + 5);
+    let s15 = five::<M>(s10, w, t + 10);
+    five::<M>(s15, w, t + 15)
+}
+
+/// Steps 2 to 4.
+#[inline(never)]
+pub(crate) fn rounds(h: &mut [u32; 5], w: &[u32; 80])
+    ensures { (m : List ℕ) → specs.Keyed m w.now 80 → h.new ≡ specs.compress h.old m }
+{
+    let [h0, h1, h2, h3, h4] = *h;
+    let s20 = twenty::<Ch>((h0, h1, h2, h3, h4), w, 0);
+    let s40 = twenty::<Parity>(s20, w, 20);
+    let s60 = twenty::<Maj>(s40, w, 40);
+    let (a, b, c, d, e) = twenty::<Parity>(s60, w, 60);
+    *h = [
+        a.wrapping_add(h0),
+        b.wrapping_add(h1),
+        c.wrapping_add(h2),
+        d.wrapping_add(h3),
+        e.wrapping_add(h4),
+    ];
+}

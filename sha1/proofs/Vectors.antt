@@ -1,0 +1,366 @@
+-- Copyright 2026 The sha1-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the code does on vectors of 4 words. The checker computes shuffles once it sees the lanes one by one.
+
+from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.sha1.crate.proofs.Words use
+    early_word, late_word, middle_word, split_word, xor4
+from Rattle.sha1.specs.Fips use add, k, rotl, word_at
+from Rattle.sha1.specs.Internal use Bytes, Keyed, four, word
+from native.Bits use bit_xor-zero
+from native.Bool use ltb
+from native.List use drop, elements, get_elem?, get_or, length, lengths, replicate, take
+from std.Bool use cond, false, true
+from std.List use List, [], map, zip_with, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The lanes of `a` and then of `b` that `order` names
+abbrev pub mixed : (order a b : List ℕ) → List ℕ
+mixed order a b =
+    [ get_or (a ++ b) (get_or order 0 0) 0, get_or (a ++ b) (get_or order 1 0) 0, get_or (a ++ b) (get_or order 2 0) 0,
+      get_or (a ++ b) (get_or order 3 0) 0 ]
+
+spell : (a : List ℕ) → length a ≡ 4 → a ≡ [ get_or a 0 0, get_or a 1 0, get_or a 2 0, get_or a 3 0 ]
+spell [] is = absurd omega
+spell (a0 ∷ []) is = absurd omega
+spell (a0 ∷ a1 ∷ []) is = absurd omega
+spell (a0 ∷ a1 ∷ a2 ∷ []) is = absurd omega
+spell (a0 ∷ a1 ∷ a2 ∷ a3 ∷ []) is = refl
+spell (a0 ∷ a1 ∷ a2 ∷ a3 ∷ x ∷ rest) is = absurd omega
+
+-- ---- Rotations
+
+abbrev pub shl : ℕ → ℕ → ℕ
+shl x y = x * 2 ^ (y % 32) % 2 ^ 32
+
+abbrev pub shr : ℕ → ℕ → ℕ
+shr x y = x / 2 ^ (y % 32)
+
+pub turned : (left right : ℕ)
+    → ((x : ℕ) → x < 2 ^ 32 → bit_or (shl x left) (shr x right) ≡ rotl left x)
+    → (x lefts rights highs lows result : List ℕ)
+    → length x ≡ 4
+    → ((j : ℕ) → j < 4 → get_or x j 0 < 2 ^ 32)
+    → lefts ≡ replicate 4 left
+    → highs ≡ zip_with shl x lefts
+    → rights ≡ replicate 4 right
+    → lows ≡ zip_with shr x rights
+    → result ≡ zip_with bit_or highs lows
+    → result ≡ map (rotl left) x
+unfolding replicate zip_with
+turned left right turn x lefts rights highs lows result long small is_lefts is_highs is_rights is_lows is =
+    let a : ℕ = get_or x 0 0 in
+    let b : ℕ = get_or x 1 0 in
+    let c : ℕ = get_or x 2 0 in
+    let d : ℕ = get_or x 3 0 in
+    let lanes : x ≡ [ a, b, c, d ] = spell x long in
+    is
+    ∙ (λ i. zip_with bit_or (is_highs i) (is_lows i))
+    ∙ (λ i. zip_with bit_or (zip_with shl (lanes i) (is_lefts i)) (zip_with shr (lanes i) (is_rights i)))
+    ∙ (λ i. [ turn a (small 0 omega) i, turn b (small 1 omega) i, turn c (small 2 omega) i, turn d (small 3 omega) i ])
+    ∙ ap (map (rotl left)) (sym lanes)
+
+-- ---- The next words
+
+-- `middle_word` and the like, for places that are written in other ways
+middle_at : (m : List ℕ) (t a b c d : ℕ)
+    → t ≡ a + 16
+    → b ≡ a + 2
+    → c ≡ a + 8
+    → d ≡ a + 13
+    → rotl 1 (xor4 (word m a) (word m b) (word m c) (word m d)) ≡ word m t
+middle_at m t a b c d is_t is_b is_c is_d =
+    (λ i. rotl 1 (xor4 (word m a) (word m (is_b i)) (word m (is_c i)) (word m (is_d i))))
+    ∙ sym (middle_word m a)
+    ∙ ap (word m) (sym is_t)
+
+split_at : (m : List ℕ) (t a b c d : ℕ)
+    → Bytes m
+    → t ≡ a + 16
+    → b ≡ a + 2
+    → c ≡ a + 8
+    → d ≡ a + 13
+    → bit_xor (rotl 1 (xor4 (word m a) (word m b) (word m c) 0)) (rotl 1 (word m d)) ≡ word m t
+split_at m t a b c d bytes is_t is_b is_c is_d =
+    (λ i. bit_xor (rotl 1 (xor4 (word m a) (word m (is_b i)) (word m (is_c i)) 0)) (rotl 1 (word m (is_d i))))
+    ∙ sym (split_word m a bytes)
+    ∙ ap (word m) (sym is_t)
+
+late_at : (m : List ℕ) (t a b c d : ℕ)
+    → Bytes m
+    → t ≡ a + 32
+    → b ≡ a + 4
+    → c ≡ a + 16
+    → d ≡ a + 26
+    → rotl 2 (xor4 (word m a) (word m b) (word m c) (word m d)) ≡ word m t
+late_at m t a b c d bytes is_t is_b is_c is_d =
+    (λ i. rotl 2 (xor4 (word m a) (word m (is_b i)) (word m (is_c i)) (word m (is_d i))))
+    ∙ sym (late_word m a bytes)
+    ∙ ap (word m) (sym is_t)
+
+abbrev xors : List ℕ → List ℕ → List ℕ
+xors = zip_with bit_xor
+
+pub early-is : (w0 w1 w2 w3 none two_on x1 x2 last x3 x first y result : List ℕ)
+    → none ≡ replicate 4 0
+    → two_on ≡ mixed [ 2, 3, 4, 5 ] w0 w1
+    → last ≡ mixed [ 1, 2, 3, 4 ] w3 none
+    → x1 ≡ xors w0 two_on
+    → x2 ≡ xors x1 w2
+    → x3 ≡ xors x2 last
+    → x ≡ map (rotl 1) x3
+    → first ≡ mixed [ 0, 1, 2, 4 ] none x
+    → y ≡ map (rotl 1) first
+    → result ≡ xors x y
+    → (m : List ℕ) (i : ℕ)
+    → Bytes m
+    → w0 ≡ four m i
+    → w1 ≡ four m (i + 1)
+    → w2 ≡ four m (i + 2)
+    → w3 ≡ four m (i + 3)
+    → result ≡ four m (i + 4)
+unfolding replicate zip_with
+early-is w0 w1 w2 w3 none two_on x1 x2 last x3 x first y result is_none is_two_on is_last is_x1 is_x2 is_x3 is_x
+    is_first is_y is m i bytes is_w0 is_w1 is_w2 is_w3 =
+    let w : ℕ → ℕ = word m in
+    let t0 : ℕ = xor4 (w (4 * i)) (w (4 * i + 2)) (w (4 * (i + 2))) (w (4 * (i + 3) + 1)) in
+    let t1 : ℕ = xor4 (w (4 * i + 1)) (w (4 * i + 3)) (w (4 * (i + 2) + 1)) (w (4 * (i + 3) + 2)) in
+    let t2 : ℕ = xor4 (w (4 * i + 2)) (w (4 * (i + 1))) (w (4 * (i + 2) + 2)) (w (4 * (i + 3) + 3)) in
+    let t3 : ℕ = xor4 (w (4 * i + 3)) (w (4 * (i + 1) + 1)) (w (4 * (i + 2) + 3)) 0 in
+    let all : x3 ≡ [ t0, t1, t2, t3 ] =
+      is_x3
+      ∙ (λ j. xors (is_x2 j) (is_last j))
+      ∙ (λ j. xors (xors (is_x1 j) w2) (mixed [ 1, 2, 3, 4 ] w3 (is_none j)))
+      ∙ (λ j. xors (xors (xors w0 (is_two_on j)) w2) (mixed [ 1, 2, 3, 4 ] w3 (replicate 4 0)))
+      ∙ (λ j. xors (xors (xors (is_w0 j) (mixed [ 2, 3, 4, 5 ] (is_w0 j) (is_w1 j))) (is_w2 j))
+          (mixed [ 1, 2, 3, 4 ] (is_w3 j) (replicate 4 0))) in
+    let turned_x : x ≡ [ rotl 1 t0, rotl 1 t1, rotl 1 t2, rotl 1 t3 ] = is_x ∙ ap (map (rotl 1)) all in
+    let is_t0 : rotl 1 t0 ≡ w (4 * (i + 4)) =
+      middle_at m (4 * (i + 4)) (4 * i) (4 * i + 2) (4 * (i + 2)) (4 * (i + 3) + 1) omega omega omega omega in
+    let is_t1 : rotl 1 t1 ≡ w (4 * (i + 4) + 1) =
+      middle_at m (4 * (i + 4) + 1) (4 * i + 1) (4 * i + 3) (4 * (i + 2) + 1) (4 * (i + 3) + 2) omega omega omega
+        omega in
+    let is_t2 : rotl 1 t2 ≡ w (4 * (i + 4) + 2) =
+      middle_at m (4 * (i + 4) + 2) (4 * i + 2) (4 * (i + 1)) (4 * (i + 2) + 2) (4 * (i + 3) + 3) omega omega omega
+        omega in
+    let is_t3 : bit_xor (rotl 1 t3) (rotl 1 (w (4 * (i + 4)))) ≡ w (4 * (i + 4) + 3) =
+      split_at m (4 * (i + 4) + 3) (4 * i + 3) (4 * (i + 1) + 1) (4 * (i + 2) + 3) (4 * (i + 4)) bytes omega omega omega
+        omega in
+    is
+    ∙ (λ j. xors x (is_y j))
+    ∙ (λ j. xors x (map (rotl 1) (is_first j)))
+    ∙ (λ j. xors (turned_x j) (map (rotl 1) (mixed [ 0, 1, 2, 4 ] (is_none j) (turned_x j))))
+    ∙ (λ j.
+        [ bit_xor-zero (rotl 1 t0) j, bit_xor-zero (rotl 1 t1) j, bit_xor-zero (rotl 1 t2) j,
+          bit_xor (rotl 1 t3) (rotl 1 (is_t0 j)) ])
+    ∙ (λ j. [ is_t0 j, is_t1 j, is_t2 j, is_t3 j ])
+
+pub late-is : (w0 w1 w4 w6 w7 two_on x1 x2 x3 result : List ℕ)
+    → two_on ≡ mixed [ 2, 3, 4, 5 ] w6 w7
+    → x1 ≡ xors w0 w1
+    → x2 ≡ xors x1 w4
+    → x3 ≡ xors x2 two_on
+    → result ≡ map (rotl 2) x3
+    → (m : List ℕ) (i : ℕ)
+    → Bytes m
+    → w0 ≡ four m i
+    → w1 ≡ four m (i + 1)
+    → w4 ≡ four m (i + 4)
+    → w6 ≡ four m (i + 6)
+    → w7 ≡ four m (i + 7)
+    → result ≡ four m (i + 8)
+unfolding zip_with
+late-is w0 w1 w4 w6 w7 two_on x1 x2 x3 result is_two_on is_x1 is_x2 is_x3 is m i bytes is_w0 is_w1 is_w4 is_w6 is_w7 =
+    is
+    ∙ ap (map (rotl 2))
+        (is_x3
+          ∙ (λ j. xors (is_x2 j) (is_two_on j))
+          ∙ (λ j. xors (xors (is_x1 j) w4) (mixed [ 2, 3, 4, 5 ] w6 w7))
+          ∙ (λ j. xors (xors (xors (is_w0 j) (is_w1 j)) (is_w4 j)) (mixed [ 2, 3, 4, 5 ] (is_w6 j) (is_w7 j))))
+    ∙ (λ j.
+        [ late_at m (4 * (i + 8)) (4 * i) (4 * (i + 1)) (4 * (i + 4)) (4 * (i + 6) + 2) bytes omega omega omega omega j,
+          late_at m (4 * (i + 8) + 1) (4 * i + 1) (4 * (i + 1) + 1) (4 * (i + 4) + 1) (4 * (i + 6) + 3) bytes omega
+            omega omega omega j,
+          late_at m (4 * (i + 8) + 2) (4 * i + 2) (4 * (i + 1) + 2) (4 * (i + 4) + 2) (4 * (i + 7)) bytes omega
+            omega omega omega j,
+          late_at m (4 * (i + 8) + 3) (4 * i + 3) (4 * (i + 1) + 3) (4 * (i + 4) + 3) (4 * (i + 7) + 1) bytes omega
+            omega omega omega j ])
+
+-- ---- Reading the block
+
+-- 16 bytes of it, and the bytes of each word turned round
+from_chunk : (m rest : List ℕ) (at j : ℕ)
+    → j < 16
+    → at + 16 ≤ length m
+    → get_or (take 16 (drop at m) ++ rest) j 0 ≡ get_or m (at + j) 0
+from_chunk m rest at j below fits = grind (elements, lengths)
+
+-- A number below 2 ^ 32 whose bytes are these, with the lowest first
+from_bytes : (x b0 b1 b2 b3 : ℕ)
+    → x < 2 ^ 32
+    → [ b3, b2, b1, b0 ] ≡ [ x % 256, x / 256 % 256, x / 256 / 256 % 256, x / 256 / 256 / 256 % 256 ]
+    → x ≡ b0 * 2 ^ 24 + b1 * 2 ^ 16 + b2 * 2 ^ 8 + b3
+from_bytes x b0 b1 b2 b3 small is =
+    let is3 : b3 ≡ x % 256 = ap (λ l. get_or l 0 0) is in
+    let is2 : b2 ≡ x / 256 % 256 = ap (λ l. get_or l 1 0) is in
+    let is1 : b1 ≡ x / 256 / 256 % 256 = ap (λ l. get_or l 2 0) is in
+    let is0 : b0 ≡ x / 256 / 256 / 256 % 256 = ap (λ l. get_or l 3 0) is in
+    omega
+
+loaded_word : (m : List ℕ) (i j x b0 b1 b2 b3 : ℕ)
+    → length m ≡ 64
+    → i < 4
+    → j < 4
+    → x < 2 ^ 32
+    → [ b3, b2, b1, b0 ] ≡ [ x % 256, x / 256 % 256, x / 256 / 256 % 256, x / 256 / 256 / 256 % 256 ]
+    → b0 ≡ get_or m (4 * (4 * i + j)) 0
+    → b1 ≡ get_or m (4 * (4 * i + j) + 1) 0
+    → b2 ≡ get_or m (4 * (4 * i + j) + 2) 0
+    → b3 ≡ get_or m (4 * (4 * i + j) + 3) 0
+    → x ≡ word m (4 * i + j)
+unfolding word_at
+loaded_word m i j x b0 b1 b2 b3 long in_block in_vector small is is0 is1 is2 is3 =
+    from_bytes x b0 b1 b2 b3 small is
+    ∙ (λ i. is0 i * 2 ^ 24 + is1 i * 2 ^ 16 + is2 i * 2 ^ 8 + is3 i)
+    ∙ sym (early_word m (4 * i + j) omega)
+
+-- The bytes of a vector of words, so that the lowest of each word is first
+abbrev pub lowest_first : (a : List ℕ) → List ℕ
+lowest_first a =
+    let byte : ℕ → ℕ = λ n. get_or (a ++ a) n 0 in
+    [ byte 3, byte 2, byte 1, byte 0, byte 7, byte 6, byte 5, byte 4, byte 11, byte 10, byte 9, byte 8, byte 15,
+      byte 14, byte 13, byte 12 ]
+
+abbrev low_bytes : ℕ → List ℕ
+low_bytes x = [ x % 256, x / 256 % 256, x / 256 / 256 % 256, x / 256 / 256 / 256 % 256 ]
+
+pub load-is : (m chunk bytes x : List ℕ) (i : ℕ)
+    → length m ≡ 64
+    → i < 4
+    → length x ≡ 4
+    → ((j : ℕ) → j < 4 → get_or x j 0 < 2 ^ 32)
+    → chunk ≡ take 16 (drop (16 * i) m)
+    → bytes ≡ lowest_first chunk
+    → ((j : ℕ) → j < 4 → take 4 (drop (4 * j) bytes) ≡ low_bytes (get_or x j 0))
+    → x ≡ four m i
+load-is m chunk bytes x i long in_block four_lanes small is_chunk is_bytes has =
+    let is_byte : (n place : ℕ) → n < 16 → 16 * i + n ≡ place → get_or (chunk ++ chunk) n 0 ≡ get_or m place 0 =
+      λ n place below same.
+        ap (λ l. get_or (l ++ chunk) n 0) is_chunk ∙ from_chunk m chunk (16 * i) n below omega
+        ∙ ap (λ p. get_or m p 0) same in
+    let byte : ℕ → ℕ = λ n. get_or (chunk ++ chunk) n 0 in
+    let lane0 : get_or x 0 0 ≡ word m (4 * i + 0) =
+      loaded_word m i 0 (get_or x 0 0) (byte 0) (byte 1) (byte 2) (byte 3) long in_block omega (small 0 omega)
+        ((λ t. take 4 (sym is_bytes t)) ∙ has 0 omega) (is_byte 0 (4 * (4 * i + 0)) omega omega)
+        (is_byte 1 (4 * (4 * i + 0) + 1) omega omega) (is_byte 2 (4 * (4 * i + 0) + 2) omega omega)
+        (is_byte 3 (4 * (4 * i + 0) + 3) omega omega) in
+    let lane1 : get_or x 1 0 ≡ word m (4 * i + 1) =
+      loaded_word m i 1 (get_or x 1 0) (byte 4) (byte 5) (byte 6) (byte 7) long in_block omega (small 1 omega)
+        ((λ t. take 4 (drop 4 (sym is_bytes t))) ∙ has 1 omega) (is_byte 4 (4 * (4 * i + 1)) omega omega)
+        (is_byte 5 (4 * (4 * i + 1) + 1) omega omega) (is_byte 6 (4 * (4 * i + 1) + 2) omega omega)
+        (is_byte 7 (4 * (4 * i + 1) + 3) omega omega) in
+    let lane2 : get_or x 2 0 ≡ word m (4 * i + 2) =
+      loaded_word m i 2 (get_or x 2 0) (byte 8) (byte 9) (byte 10) (byte 11) long in_block omega (small 2 omega)
+        ((λ t. take 4 (drop 8 (sym is_bytes t))) ∙ has 2 omega) (is_byte 8 (4 * (4 * i + 2)) omega omega)
+        (is_byte 9 (4 * (4 * i + 2) + 1) omega omega) (is_byte 10 (4 * (4 * i + 2) + 2) omega omega)
+        (is_byte 11 (4 * (4 * i + 2) + 3) omega omega) in
+    let lane3 : get_or x 3 0 ≡ word m (4 * i + 3) =
+      loaded_word m i 3 (get_or x 3 0) (byte 12) (byte 13) (byte 14) (byte 15) long in_block omega (small 3 omega)
+        ((λ t. take 4 (drop 12 (sym is_bytes t))) ∙ has 3 omega) (is_byte 12 (4 * (4 * i + 3)) omega omega)
+        (is_byte 13 (4 * (4 * i + 3) + 1) omega omega) (is_byte 14 (4 * (4 * i + 3) + 2) omega omega)
+        (is_byte 15 (4 * (4 * i + 3) + 3) omega omega) in
+    let none : 4 * i + 0 ≡ 4 * i = omega in
+    spell x four_lanes ∙ (λ t. [ (lane0 ∙ ap (word m) none) t, lane1 t, lane2 t, lane3 t ])
+
+-- ---- Writing the words, with their constants
+
+k_at : (i j c : ℕ) → i < 20 → j < 4
+    → get_elem? [ 0x5a827999, 0x6ed9eba1, 0x8f1bbcdc, 0xca62c1d6 ] (i / 5) ≡ some c
+    → k (4 * i + j) ≡ c
+unfolding k
+k_at i j c below in_vector is =
+    let cases : (i / 5 ≡ 0) ⊎ ((i / 5 ≡ 1) ⊎ ((i / 5 ≡ 2) ⊎ (i / 5 ≡ 3))) = omega in
+    let table : List ℕ = [ 0x5a827999, 0x6ed9eba1, 0x8f1bbcdc, 0xca62c1d6 ] in
+    elim cases [
+      | inl q ↦
+        let now : ltb (4 * i + j) 20 ≡ true = grind in
+        ap
+          (λ b.
+            cond b 0x5a827999 (cond (ltb (4 * i + j) 40) 0x6ed9eba1 (cond (ltb (4 * i + j) 60) 0x8f1bbcdc 0xca62c1d6)))
+          now
+        ∙ got (ap (get_elem? table) (sym q) ∙ is)
+      | inr (inl q) ↦
+        let past : ltb (4 * i + j) 20 ≡ false = grind in
+        let now : ltb (4 * i + j) 40 ≡ true = grind in
+        (λ t. cond (past t) 0x5a827999 (cond (now t) 0x6ed9eba1 (cond (ltb (4 * i + j) 60) 0x8f1bbcdc 0xca62c1d6)))
+        ∙ got (ap (get_elem? table) (sym q) ∙ is)
+      | inr (inr (inl q)) ↦
+        let past : ltb (4 * i + j) 20 ≡ false = grind in
+        let past2 : ltb (4 * i + j) 40 ≡ false = grind in
+        let now : ltb (4 * i + j) 60 ≡ true = grind in
+        (λ t. cond (past t) 0x5a827999 (cond (past2 t) 0x6ed9eba1 (cond (now t) 0x8f1bbcdc 0xca62c1d6)))
+        ∙ got (ap (get_elem? table) (sym q) ∙ is)
+      | inr (inr (inr q)) ↦
+        let past : ltb (4 * i + j) 20 ≡ false = grind in
+        let past2 : ltb (4 * i + j) 40 ≡ false = grind in
+        let past3 : ltb (4 * i + j) 60 ≡ false = grind in
+        (λ t. cond (past t) 0x5a827999 (cond (past2 t) 0x6ed9eba1 (cond (past3 t) 0x8f1bbcdc 0xca62c1d6)))
+        ∙ got (ap (get_elem? table) (sym q) ∙ is)
+    ]
+  where
+    got : {a b : ℕ} → some a ≡ some b → a ≡ b
+    got {a} {b} same = some-injective a b same
+
+pub keep-is : (m old new words constants sums : List ℕ) (i c : ℕ)
+    → i < 20
+    → length old ≡ 80
+    → get_elem? [ 0x5a827999, 0x6ed9eba1, 0x8f1bbcdc, 0xca62c1d6 ] (i / 5) ≡ some c
+    → constants ≡ replicate 4 c
+    → sums ≡ zip_with add words constants
+    → new ≡ take (4 * i) old ++ (sums ++ drop (4 * i + 4) old)
+    → words ≡ four m i
+    → Keyed m old (4 * i)
+    → Keyed m new (4 * (i + 1))
+unfolding replicate zip_with
+keep-is m old new words constants sums i c below long is_c is_constants is_sums is_new is_words so_far t in_range =
+    let cases : (t < 4 * i) ⊎ ((t ≡ 4 * i + 0) ⊎ ((t ≡ 4 * i + 1) ⊎ ((t ≡ 4 * i + 2) ⊎ (t ≡ 4 * i + 3)))) = omega in
+    let keyed : ℕ → ℕ = λ n. add (word m n) (k n) in
+    let all : sums
+        ≡ [ add (word m (4 * i)) c, add (word m (4 * i + 1)) c, add (word m (4 * i + 2)) c,
+          add (word m (4 * i + 3)) c ] =
+      is_sums ∙ (λ t. zip_with add (is_words t) (is_constants t)) in
+    let rest : List ℕ = drop (4 * i + 4) old in
+    let lane : (j : ℕ) → j < 4 → get_or new (4 * i + j) 0 ≡ get_or sums j 0 = λ j in_vector.
+      let four_long : length sums ≡ 4 = ap length all in
+      ap (λ l. get_or l (4 * i + j) 0) is_new ∙ inside old sums rest (4 * i) j omega omega in
+    let done : (j : ℕ) → j < 4
+        → get_or sums j 0 ≡ add (word m (4 * i + j)) c
+        → get_or new (4 * i + j) 0 ≡ keyed (4 * i + j) =
+      λ j in_vector is. lane j in_vector ∙ is ∙ ap (add (word m (4 * i + j))) (sym (k_at i j c below in_vector is_c)) in
+    let none : 4 * i ≡ 4 * i + 0 = omega in
+    elim cases [
+      | inl earlier ↦
+        ap (λ l. get_or l t 0) is_new ∙ in_front old (sums ++ rest) (4 * i) t earlier omega ∙ so_far t earlier
+      | inr (inl is_t) ↦
+        rw is_t (done 0 omega (ap (λ l. get_or l 0 0) all ∙ ap (λ n. add (word m n) c) none))
+      | inr (inr (inl is_t)) ↦ rw is_t (done 1 omega (ap (λ l. get_or l 1 0) all))
+      | inr (inr (inr (inl is_t))) ↦ rw is_t (done 2 omega (ap (λ l. get_or l 2 0) all))
+      | inr (inr (inr (inr is_t))) ↦ rw is_t (done 3 omega (ap (λ l. get_or l 3 0) all))
+    ]
+  where
+    in_front : (l r : List ℕ) (n t : ℕ) → t < n → n ≤ length l → get_or (take n l ++ r) t 0 ≡ get_or l t 0
+    in_front l r n t below fits = grind (elements, lengths)
+
+    inside : (l s r : List ℕ) (n j : ℕ)
+        → j < length s
+        → n ≤ length l
+        → get_or (take n l ++ (s ++ r)) (n + j) 0 ≡ get_or s j 0
+    inside l s r n j below fits = grind (elements, lengths)
+
+pub small_bytes : (m : List ℕ) → ((i item : ℕ) → get_elem? m i ≡ some item → item < 2 ^ 8) → Bytes m
+small_bytes [] small j = omega
+small_bytes (x ∷ m) small zero = small zero x refl
+small_bytes (x ∷ m) small (suc j) = small_bytes m (λ i item is. small (suc i) item is) j

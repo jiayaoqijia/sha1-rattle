@@ -1,0 +1,131 @@
+-- Copyright 2026 The openssl-rattle Authors
+-- Copyright 2026 The sha1-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- SHA-1, as FIPS 180-4 defines it. The section numbers are that document's.
+--
+-- A message is a list of bytes, and a word is a number below 2 ^ 32. This file is all that a reader has to compare with
+-- the standard.
+
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from native.Bool use ltb
+from native.List use drop, get_or, length, replicate, take
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- Sections 2.2.2 and 3.2: operations on words. The `+` of the standard is addition modulo 2 ^ 32. ROTL^n(x) is
+-- (x << n) or (x >> 32 - n). The two parts share no bit, so their sum is the same.
+
+abbrev pub add : ℕ → ℕ → ℕ
+add x y = (x + y) % 2 ^ 32
+
+abbrev pub rotl : (n x : ℕ) → ℕ
+rotl n x = x * 2 ^ n % 2 ^ 32 + x / 2 ^ (32 - n)
+
+abbrev pub complement : ℕ → ℕ
+complement x = 2 ^ 32 - 1 - x
+
+-- Section 4.1.1: the functions, and which of them round `t` uses.
+
+unfoldable pub ch : ℕ → ℕ → ℕ → ℕ
+ch x y z = bit_xor (bit_and x y) (bit_and (complement x) z)
+
+unfoldable pub parity : ℕ → ℕ → ℕ → ℕ
+parity x y z = bit_xor (bit_xor x y) z
+
+unfoldable pub maj : ℕ → ℕ → ℕ → ℕ
+maj x y z = bit_xor (bit_xor (bit_and x y) (bit_and x z)) (bit_and y z)
+
+unfoldable pub f : (t : ℕ) → ℕ → ℕ → ℕ → ℕ
+f t = cond (ltb t 20) ch (cond (ltb t 40) parity (cond (ltb t 60) maj parity))
+
+-- Section 4.2.1: the constants.
+
+unfoldable pub k : (t : ℕ) → ℕ
+k t = cond (ltb t 20) 0x5a827999 (cond (ltb t 40) 0x6ed9eba1 (cond (ltb t 60) 0x8f1bbcdc 0xca62c1d6))
+
+-- Section 5.1.1: padding. In bits, `k` is the smallest solution of l + 1 + k = 448 modulo 512. Our messages are whole
+-- bytes, so that is the 7 zero bits after the 1 in 0x80, and then `zeros` bytes.
+
+abbrev pub zeros : (size : ℕ) → ℕ
+zeros size = (119 - size % 64) % 64
+
+-- The 64-bit block that holds a message's length in bits, with the highest byte first. The standard has no digest for
+-- messages of 2 ^ 64 bits and more. For those, this takes the length modulo 2 ^ 64.
+abbrev pub length_block : (bits : ℕ) → List ℕ
+length_block bits = [ bits / 2 ^ 56 % 256, bits / 2 ^ 48 % 256, bits / 2 ^ 40 % 256, bits / 2 ^ 32 % 256,
+    bits / 2 ^ 24 % 256, bits / 2 ^ 16 % 256, bits / 2 ^ 8 % 256, bits % 256 ]
+
+unfoldable pub padding : (size : ℕ) → List ℕ
+padding size = 0x80 ∷ replicate (zeros size) 0 ++ length_block (8 * size)
+
+abbrev pub pad : (message : List ℕ) → List ℕ
+pad message = message ++ padding (length message)
+
+-- Section 5.2.1: the padded message is parsed into blocks of 64 bytes, and each block into 16 words.
+
+abbrev pub block : (bytes : List ℕ) (i : ℕ) → List ℕ
+block bytes i = take 64 (drop (64 * i) bytes)
+
+abbrev pub byte_at : (bytes : List ℕ) (i : ℕ) → ℕ
+byte_at bytes i = get_or bytes i 0
+
+unfoldable pub word_at : (m : List ℕ) (t : ℕ) → ℕ
+word_at m t =
+    byte_at m (4 * t) * 2 ^ 24 + byte_at m (4 * t + 1) * 2 ^ 16 + byte_at m (4 * t + 2) * 2 ^ 8 + byte_at m (4 * t + 3)
+
+-- Section 5.3.1: the initial hash value.
+
+unfoldable pub h0 : List ℕ
+h0 = [ 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0 ]
+
+-- Section 6.1.2, step 1: the message schedule. `schedule n m` is W_0 to W_(n - 1) for the block `m`.
+
+unfoldable pub expand : (w : List ℕ) (t : ℕ) → ℕ
+expand w t =
+    rotl 1
+      (bit_xor (bit_xor (bit_xor (get_or w (t - 3) 0) (get_or w (t - 8) 0)) (get_or w (t - 14) 0))
+        (get_or w (t - 16) 0))
+
+unfoldable pub schedule : (n : ℕ) (m : List ℕ) → List ℕ
+schedule zero _ = []
+schedule (suc t) m = schedule t m ++ [ cond (ltb t 16) (word_at m t) (expand (schedule t m) t) ]
+
+-- Steps 2 and 3: 80 rounds on the working variables a to e, which start as the last hash value. `g` is the round's
+-- function, and the standard's T is the first of the new variables.
+
+unfoldable pub round : (g : ℕ → ℕ → ℕ → ℕ) (k w : ℕ) → List ℕ → List ℕ
+round g k w (a ∷ b ∷ c ∷ d ∷ e ∷ []) = [ (rotl 5 a + g b c d + e + k + w) % 2 ^ 32, a, rotl 30 b, c, d ]
+round _ _ _ _ = []
+
+unfoldable pub rounds : (n : ℕ) (w start : List ℕ) → List ℕ
+rounds zero _ start = start
+rounds (suc t) w start = round (f t) (k t) (get_or w t 0) (rounds t w start)
+
+-- Step 4: the next hash value.
+
+unfoldable pub sums : List ℕ → List ℕ → List ℕ
+sums (x ∷ xs) (y ∷ ys) = add x y ∷ sums xs ys
+sums _ _ = []
+
+unfoldable pub compress : (hash m : List ℕ) → List ℕ
+compress hash m = sums (rounds 80 (schedule 80 m) hash) hash
+
+-- The hash value after the first `n` blocks of `bytes`.
+unfoldable pub hash : (start bytes : List ℕ) (n : ℕ) → List ℕ
+hash start _ zero = start
+hash start bytes (suc n) = compress (hash start bytes n) (block bytes n)
+
+-- The same for blocks that are in a list
+unfoldable pub compress_all : (start : List ℕ) (blocks : List (List ℕ)) → List ℕ
+compress_all start [] = start
+compress_all start (m ∷ blocks) = compress_all (compress start m) blocks
+
+-- The digest is the last hash value, with the highest byte of each word first.
+
+unfoldable pub bytes_of : List ℕ → List ℕ
+bytes_of [] = []
+bytes_of (w ∷ ws) = w / 2 ^ 24 % 256 ∷ w / 2 ^ 16 % 256 ∷ w / 2 ^ 8 % 256 ∷ w % 256 ∷ bytes_of ws
+
+unfoldable pub sha1 : (message : List ℕ) → List ℕ
+sha1 message = bytes_of (hash h0 (pad message) (length (pad message) / 64))

@@ -1,0 +1,19 @@
+// Copyright 2026 The sha1-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! SHA-1, as FIPS 180-4 defines it, with the interface of the Rust crate `sha1`.
+//!
+//! SHA-1 is broken: anyone with enough computing time can make two messages with the same digest. Use it only where an
+//! old format or protocol needs it, and never for signatures, certificates or anything that an attacker may choose.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod block_api;
+mod digest;
+mod hasher;
+mod rounds;
+mod schedule;
+
+pub use digest::Digest;
+pub use hasher::Sha1;

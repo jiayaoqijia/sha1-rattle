@@ -1,0 +1,85 @@
+-- Copyright 2026 The openssl-rattle Authors
+-- Copyright 2026 The sha1-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a hasher holds is what `after` says, and a digest is its hash value as bytes.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌, ◌≤◌
+from Rattle.sha1.crate.proofs.Chain use bytes_of-append, paste-front
+from Rattle.sha1.specs.Fips use bytes_of, compress, compress_all, h0, hash
+from Rattle.sha1.specs.Internal use Holds, paste
+from Rattle.sha1.specs.State use Hasher, after
+from native.List use get_elem?, length, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub hasher : (h : List ℕ) (len : ℕ) (buffer : List ℕ) → Hasher
+hasher h len buffer = record { value = h; rest = take (len % 64) buffer; size = len }
+
+pub holds : (m h buffer : List ℕ) (num len : ℕ)
+    → num ≡ len % 64
+    → hasher h len buffer ≡ after m
+    → Holds h0 m h buffer num len
+unfolding after
+holds m h buffer num len is_num is =
+    let total : len ≡ length m % 2 ^ 64 = ap (λ it. it.size) is in
+    record {
+      hashed = ap (λ it. it.value) is;
+      count = omega only (is_num, total);
+      rest = ap (λ n. take n buffer) is_num ∙ ap (λ it. it.rest) is;
+      total = total;
+    }
+
+pub is-after : (m h buffer : List ℕ) (num len : ℕ) → Holds h0 m h buffer num len → hasher h len buffer ≡ after m
+unfolding after
+is-after m h buffer num len held =
+    let count : len % 64 ≡ num = omega only (held.count, held.total) in
+    λ i. record {
+      value = held.hashed i;
+      rest = (ap (λ n. take n buffer) count ∙ held.rest) i;
+      size = held.total i;
+    }
+
+-- ---- The digest
+
+read-next : {A : Type 0} (l : List A) (i : ℕ) (x : A) → get_elem? l i ≡ some x → take (suc i) l ≡ take i l ++ [ x ]
+read-next [] i x is = absurd cc
+read-next (y ∷ l) zero x is = cc
+read-next (y ∷ l) (suc i) x is = ap (λ rest. y ∷ rest) (read-next l i x is)
+
+pub bytes-next : (md hash : List ℕ) (i w : ℕ)
+    → 4 * i + 4 ≤ length md
+    → get_elem? hash i ≡ some w
+    → take (4 * i) md ≡ bytes_of (take i hash)
+    → take (4 * (i + 1)) (paste (4 * i) md [ w / 2 ^ 24 % 256, w / 2 ^ 16 % 256, w / 2 ^ 8 % 256, w / 2 ^ 0 % 256 ])
+      ≡ bytes_of (take (i + 1) hash)
+unfolding bytes_of
+bytes-next md hash i w fits is so_far =
+    let new : List ℕ = [ w / 2 ^ 24 % 256, w / 2 ^ 16 % 256, w / 2 ^ 8 % 256, w / 2 ^ 0 % 256 ] in
+    let at : 4 * (i + 1) ≡ 4 * i + 4 = omega in
+    let next : i + 1 ≡ suc i = omega in
+    let low : w / 2 ^ 0 % 256 ≡ w % 256 = omega in
+      ap (λ n. take n (paste (4 * i) md new)) at
+      ∙ paste-front (4 * i) md new omega
+      ∙ ap (λ l. l ++ new) so_far
+      ∙ ap (λ b. bytes_of (take i hash) ++ [ w / 2 ^ 24 % 256, w / 2 ^ 16 % 256, w / 2 ^ 8 % 256, b ]) low
+      ∙ sym (bytes_of-append (take i hash) [ w ])
+      ∙ ap bytes_of (sym (read-next hash i w is))
+      ∙ ap (λ n. bytes_of (take n hash)) (sym next)
+
+-- ---- Blocks in a list
+
+all-append : (start m : List ℕ) (blocks : List (List ℕ))
+    → compress (compress_all start blocks) m ≡ compress_all start (blocks ++ [ m ])
+unfolding compress_all
+all-append start m [] = refl
+all-append start m (first ∷ blocks) = all-append (compress start first) m blocks
+
+pub all-next : (start m : List ℕ) (blocks : List (List ℕ)) (i : ℕ)
+    → get_elem? blocks i ≡ some m
+    → compress (compress_all start (take i blocks)) m ≡ compress_all start (take (i + 1) blocks)
+all-next start m blocks i is =
+    let next : i + 1 ≡ suc i = omega in
+    all-append start m (take i blocks) ∙ ap (compress_all start) (sym (read-next blocks i m is))
+    ∙ ap (λ n. compress_all start (take n blocks)) (sym next)

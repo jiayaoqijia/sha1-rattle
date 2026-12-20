@@ -1,0 +1,77 @@
+-- Copyright 2026 The sha1-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Checks of the specification itself, in which no code has a part. The checker computes the digests.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.sha1.specs.Fips use
+    bytes_of, ch, compress, expand, f, h0, hash, k, maj, pad, padding, parity, round, rounds, schedule, sha1, sums,
+    word_at, zeros
+from native.List use length, lengths, replicate
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- ---- Digests that NIST published
+
+-- The two messages of the examples for SHA-1, "abc" and the one of 448 bits
+abc : List ℕ
+abc = [ 0x61, 0x62, 0x63 ]
+
+one-block : sha1 abc
+    ≡ [ 0xa9, 0x99, 0x3e, 0x36, 0x47, 0x06, 0x81, 0x6a, 0xba, 0x3e, 0x25, 0x71, 0x78, 0x50, 0xc2, 0x6c, 0x9c, 0xd0,
+        0xd8, 0x9d ]
+unfolding abc bytes_of ch compress expand f h0 hash k maj padding parity replicate round rounds schedule sha1
+  sums word_at
+one-block = refl
+
+long : List ℕ
+long =
+    [ 0x61, 0x62, 0x63, 0x64, 0x62, 0x63, 0x64, 0x65, 0x63, 0x64, 0x65, 0x66, 0x64, 0x65, 0x66, 0x67, 0x65, 0x66,
+      0x67, 0x68, 0x66, 0x67, 0x68, 0x69, 0x67, 0x68, 0x69, 0x6a, 0x68, 0x69, 0x6a, 0x6b, 0x69, 0x6a, 0x6b, 0x6c,
+      0x6a, 0x6b, 0x6c, 0x6d, 0x6b, 0x6c, 0x6d, 0x6e, 0x6c, 0x6d, 0x6e, 0x6f, 0x6d, 0x6e, 0x6f, 0x70, 0x6e, 0x6f,
+      0x70, 0x71 ]
+
+two-blocks : sha1 long
+    ≡ [ 0x84, 0x98, 0x3e, 0x44, 0x1c, 0x3b, 0xd2, 0x6e, 0xba, 0xae, 0x4a, 0xa1, 0xf9, 0x51, 0x29, 0xe5, 0xe5, 0x46,
+        0x70, 0xf1 ]
+unfolding bytes_of ch compress expand f h0 hash k long maj padding parity replicate round rounds schedule sha1
+  sums word_at
+two-blocks = refl
+
+-- The empty message
+empty : sha1 []
+    ≡ [ 0xda, 0x39, 0xa3, 0xee, 0x5e, 0x6b, 0x4b, 0x0d, 0x32, 0x55, 0xbf, 0xef, 0x95, 0x60, 0x18, 0x90, 0xaf, 0xd8,
+        0x07, 0x09 ]
+unfolding bytes_of ch compress expand f h0 hash k maj padding parity replicate round rounds schedule sha1
+  sums word_at
+empty = refl
+
+-- ---- The constants are the first 30 bits after the point, and the 2 before it, of the square roots of 2, 3, 5 and 10.
+
+root-2 : (k 0 * k 0 ≤ 2 * 2 ^ 60) × (2 * 2 ^ 60 < (k 0 + 1) * (k 0 + 1))
+unfolding k
+root-2 = (omega, omega)
+
+root-3 : (k 20 * k 20 ≤ 3 * 2 ^ 60) × (3 * 2 ^ 60 < (k 20 + 1) * (k 20 + 1))
+unfolding k
+root-3 = (omega, omega)
+
+root-5 : (k 40 * k 40 ≤ 5 * 2 ^ 60) × (5 * 2 ^ 60 < (k 40 + 1) * (k 40 + 1))
+unfolding k
+root-5 = (omega, omega)
+
+root-10 : (k 60 * k 60 ≤ 10 * 2 ^ 60) × (10 * 2 ^ 60 < (k 60 + 1) * (k 60 + 1))
+unfolding k
+root-10 = (omega, omega)
+
+-- ---- Padding, and the size of a digest
+
+-- It ends at a whole block.
+whole-blocks : (message : List ℕ) → length (pad message) % 64 ≡ 0
+unfolding padding
+whole-blocks message = grind (lengths)
+
+-- Fewer zeros wouldn't do: with `z` of them, the bytes before the length end at 56 modulo 64 only if there are at least
+-- `zeros size`.
+fewest : (size z : ℕ) → (size + 1 + z) % 64 ≡ 56 → zeros size ≤ z
+fewest size z is = omega only (is)
